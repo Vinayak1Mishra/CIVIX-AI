@@ -1,0 +1,19 @@
+# CIVIX AI - YOLOv8 Garbage Detection Dataset Configuration
+# Standard YOLO dataset format compatible with TACO (Trash Annotations in Context)
+# Website: http://tacodataset.org/
+
+path: ../../datasets/waste_images
+train: images/train
+val: images/val
+test: images/test
+
+nc: 8
+names:
+  0: Plastic bag
+  1: Plastic bottle
+  2: Paper & Cardboard
+  3: Food waste / Organic
+  4: Metal can
+  5: Glass bottle
+  6: Construction debris
+  7: Mixed garbage
