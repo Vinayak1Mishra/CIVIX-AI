@@ -35,11 +35,11 @@ CIVIX AI is a full-stack smart city municipal waste management platform that ena
 
 ## Complaint Lifecycle
 
-```
+```text
 Registered → Pending Review → Assigned → In Progress → Verification Pending → Resolved
-                  ↓                                              ↓
-               Rejected                                    [Failed] → Re-clean
-                                                          Resolved → Reopened
+                 ↓                                              ↓
+              Rejected                                    [Failed] → Re-clean
+                                                         Resolved → Reopened
 ```
 
 **Map Marker Colors:**
@@ -97,7 +97,7 @@ Registered → Pending Review → Assigned → In Progress → Verification Pend
 
 ## Project Structure
 
-```
+```text
 CIVIX-AI/
 ├── backend/
 │   ├── app/
@@ -105,8 +105,8 @@ CIVIX-AI/
 │   │   ├── database/           # SQLAlchemy connection
 │   │   ├── models/             # 21 database models
 │   │   ├── routes/             # 10 API routers
-│   │   ├── schemas/            # Pydantic schemas
-│   │   ├── services/           # Business logic services
+│   │   ├── schemas/             # Pydantic schemas
+│   │   ├── services/            # Business logic services
 │   │   └── websocket/          # WebSocket manager
 │   ├── main.py
 │   └── requirements.txt
@@ -132,7 +132,7 @@ CIVIX-AI/
 │   └── assistant.py            # Intent-based chatbot
 ├── scripts/
 │   ├── seed_database.py        # Demo data seeding
-│   └── generate_synthetic_data.py  # Historical data
+│   └── generate_synthetic_data.py
 ├── datasets/
 │   └── synthetic_data/         # 6,200 historical records
 ├── tests/
@@ -156,7 +156,7 @@ CIVIX-AI/
 ### 1. Clone & Setup Environment
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/Vinayak1Mishra/CIVIX-AI.git
 cd CIVIX-AI
 cp .env.example .env
 ```
@@ -184,7 +184,7 @@ cd backend
 uvicorn app.main:app --reload --port 8000
 ```
 
-API docs: [http://localhost:8000/docs](http://localhost:8000/docs) (Swagger UI)
+API docs: http://localhost:8000/docs (Swagger UI)
 
 ### 5. Install & Start Frontend
 
@@ -194,7 +194,7 @@ npm install
 npm run dev
 ```
 
-Frontend: [http://localhost:5173](http://localhost:5173)
+Frontend: http://localhost:5173
 
 ### Demo Credentials
 
@@ -211,8 +211,8 @@ Frontend: [http://localhost:5173](http://localhost:5173)
 
 ## API Documentation
 
-- **Swagger UI:** [http://localhost:8000/docs](http://localhost:8000/docs)
-- **ReDoc:** [http://localhost:8000/redoc](http://localhost:8000/redoc)
+- **Swagger UI:** http://localhost:8000/docs
+- **ReDoc:** http://localhost:8000/redoc
 - **Full Reference:** [documentation/api_documentation.md](documentation/api_documentation.md)
 
 ---
