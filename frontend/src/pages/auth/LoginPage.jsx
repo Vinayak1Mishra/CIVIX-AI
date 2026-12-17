@@ -143,7 +143,10 @@ export default function LoginPage() {
             </div>
           </div>
 
-          <div className="mt-4 text-center">
+          <div className="mt-4 text-center space-y-2">
+            <p className="text-xs text-gray-600">
+              New here? <Link to="/demo" className="font-bold text-emerald-700 hover:text-emerald-800">See the guided demo first</Link>
+            </p>
             <p className="text-xs text-gray-500">
               Don't have an account?{' '}
               <Link to="/register" className="font-bold text-emerald-600 hover:text-emerald-700">

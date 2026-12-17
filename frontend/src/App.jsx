@@ -7,6 +7,7 @@ import LoadError from './components/LoadError';
 
 // Lazy load pages
 const LandingPage = lazy(() => import('./pages/landing/LandingPage'));
+const DemoPage = lazy(() => import('./pages/demo/DemoPage'));
 const LoginPage = lazy(() => import('./pages/auth/LoginPage'));
 const RegisterPage = lazy(() => import('./pages/auth/RegisterPage'));
 
@@ -70,6 +71,7 @@ export default function App() {
           <Routes>
             {/* Public */}
             <Route path="/" element={<LandingPage />} />
+            <Route path="/demo" element={<DemoPage />} />
             <Route path="/login" element={<GuestRoute><LoginPage /></GuestRoute>} />
             <Route path="/register" element={<GuestRoute><RegisterPage /></GuestRoute>} />
 

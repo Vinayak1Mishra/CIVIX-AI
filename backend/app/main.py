@@ -105,7 +105,7 @@ def uploaded_photo(path: str):
 
 
 # Import and include routers
-from app.routes import auth, complaints, ai_routes, admin, worker, map_routes, analytics, route_opt, chatbot, notifications
+from app.routes import auth, complaints, ai_routes, admin, worker, map_routes, analytics, route_opt, chatbot, notifications, demo
 
 app.include_router(auth.router, prefix="/api/auth", tags=["Authentication"])
 app.include_router(complaints.router, prefix="/api/complaints", tags=["Complaints"])
@@ -116,6 +116,7 @@ app.include_router(map_routes.router, prefix="/api/map", tags=["Map"])
 app.include_router(analytics.router, prefix="/api/analytics", tags=["Analytics"])
 app.include_router(route_opt.router, prefix="/api/routes", tags=["Routes"])
 app.include_router(chatbot.router, prefix="/api/chatbot", tags=["Chatbot"])
+app.include_router(demo.router, prefix="/api/demo", tags=["Public demo"])
 app.include_router(notifications.router, prefix="/api/notifications", tags=["Notifications"])
 
 app.include_router(websocket_router, prefix="/ws", tags=["WebSocket"])
