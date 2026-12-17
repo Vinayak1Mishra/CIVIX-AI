@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
 import {
   Recycle,
   Cpu,
@@ -14,6 +15,10 @@ import {
 } from 'lucide-react';
 
 export default function LandingPage() {
+  const { user } = useAuth();
+  const portal = user ? `/${user.role}/dashboard` : null;
+  const reportLink = user?.role === 'citizen' ? '/citizen/complaints/new' : portal || '/register';
+
   const steps = [
     {
       step: '01',
@@ -25,7 +30,7 @@ export default function LandingPage() {
     {
       step: '02',
       title: 'AI Detection & Severity Rating',
-      desc: 'YOLOv8 automatically detects garbage items, computes visual area coverage, screens for duplicate complaints, and assigns a CVX tracking ID.',
+      desc: 'YOLOv8 detects garbage items, measures how much of the photo they cover, checks for duplicate reports nearby, and gives you a CVX tracking ID.',
       icon: Cpu,
       badge: 'AI Vision Engine'
     },
@@ -38,8 +43,8 @@ export default function LandingPage() {
     },
     {
       step: '04',
-      title: 'AI Verification & Map Turn Green',
-      desc: 'AI compares before-and-after images. Upon >=70% improvement and admin approval, the map marker turns from Red to Green.',
+      title: 'AI Verification & Green Pin',
+      desc: 'AI compares before-and-after images. After at least 70% improvement and approval by an administrator, the map pin turns from red to green.',
       icon: CheckCircle,
       badge: 'Admin Console'
     }
@@ -48,12 +53,12 @@ export default function LandingPage() {
   const features = [
     {
       title: 'YOLOv8 Garbage Detection',
-      desc: 'Deep learning object detection trained on TACO/municipal waste dataset for reliable debris segmentation.',
+      desc: 'Two object detection models work together: one trained on six waste types, one that recognises the rest of the scene.',
       icon: Eye
     },
     {
       title: 'AI Cleanup Verification',
-      desc: 'Numerical cleanliness improvement scoring comparing before and after evidence before complaint resolution.',
+      desc: 'Before and after photos are compared and scored, and an administrator always makes the final decision.',
       icon: Shield
     },
     {
@@ -73,7 +78,7 @@ export default function LandingPage() {
     },
     {
       title: 'Interactive Civic Chatbot',
-      desc: 'Real-time assistant helps citizens check complaint status, understand waste segregation, and request reopenings.',
+      desc: 'An assistant that helps citizens check complaint status, understand waste segregation, and request reopenings.',
       icon: Bot
     }
   ];
@@ -89,24 +94,27 @@ export default function LandingPage() {
             </div>
             <div>
               <span className="font-black text-2xl tracking-tight text-emerald-950">CIVIX AI</span>
-              <p className="text-[10px] font-semibold text-emerald-700 tracking-wider uppercase">Smart Waste Resolution</p>
+              <p className="hidden sm:block text-[11px] font-semibold text-emerald-700 tracking-wider uppercase">Smart Waste Resolution</p>
             </div>
           </div>
 
           <div className="flex items-center gap-3">
-            <Link
-              to="/login"
-              className="px-4 py-2 text-sm font-bold text-slate-700 hover:text-emerald-700 hover:bg-emerald-50 rounded-xl transition-colors"
-            >
-              Sign In
-            </Link>
-            <Link
-              to="/register"
-              className="px-5 py-2.5 text-sm font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl shadow-md transition-all flex items-center gap-1.5"
-            >
-              <span>Get Started</span>
-              <ArrowRight className="h-4 w-4" />
-            </Link>
+            {portal ? (
+              <Link to={portal} className="px-4 sm:px-5 py-2.5 text-sm font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl shadow-md transition-colors flex items-center gap-1.5 whitespace-nowrap">
+                <span>Open my portal</span>
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            ) : (
+              <>
+                <Link to="/login" className="px-3 sm:px-4 py-2 text-sm font-bold text-slate-700 hover:text-emerald-700 hover:bg-emerald-50 rounded-xl transition-colors whitespace-nowrap">
+                  Sign In
+                </Link>
+                <Link to="/register" className="px-4 sm:px-5 py-2.5 text-sm font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl shadow-md transition-colors flex items-center gap-1.5 whitespace-nowrap">
+                  <span>Get Started</span>
+                  <ArrowRight className="hidden sm:block h-4 w-4" />
+                </Link>
+              </>
+            )}
           </div>
         </div>
       </nav>
@@ -130,7 +138,7 @@ export default function LandingPage() {
 
           <div className="mt-10 flex flex-col sm:flex-row items-center justify-center gap-4">
             <Link
-              to="/register"
+              to={reportLink}
               className="w-full sm:w-auto px-8 py-4 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold rounded-2xl shadow-xl hover:shadow-2xl transition-all flex items-center justify-center gap-2 text-base"
             >
               <span>Submit Garbage Complaint</span>
@@ -138,10 +146,10 @@ export default function LandingPage() {
             </Link>
 
             <Link
-              to="/login"
+              to={portal || '/login'}
               className="w-full sm:w-auto px-8 py-4 bg-slate-900 hover:bg-slate-800 text-white font-extrabold rounded-2xl shadow-lg transition-all flex items-center justify-center gap-2 text-base"
             >
-              <span>Municipal Login (Admin / Worker)</span>
+              <span>{portal ? 'Go to my dashboard' : 'Municipal Login (Admin / Worker)'}</span>
             </Link>
           </div>
 
@@ -149,11 +157,11 @@ export default function LandingPage() {
           <div className="mt-16 grid grid-cols-2 md:grid-cols-4 gap-4 max-w-4xl mx-auto">
             <div className="p-4 rounded-2xl bg-white border border-gray-100 shadow-sm">
               <p className="text-2xl sm:text-3xl font-black text-emerald-600">6,200+</p>
-              <p className="text-xs font-semibold text-gray-500 mt-1">Historical Records Analyzed</p>
+              <p className="text-xs font-semibold text-gray-500 mt-1">Simulated Records Analyzed</p>
             </div>
             <div className="p-4 rounded-2xl bg-white border border-gray-100 shadow-sm">
-              <p className="text-2xl sm:text-3xl font-black text-emerald-600">92%</p>
-              <p className="text-xs font-semibold text-gray-500 mt-1">Cleanup Verification Target</p>
+              <p className="text-2xl sm:text-3xl font-black text-emerald-600">70%+</p>
+              <p className="text-xs font-semibold text-gray-500 mt-1">Improvement Needed to Pass</p>
             </div>
             <div className="p-4 rounded-2xl bg-white border border-gray-100 shadow-sm">
               <p className="text-2xl sm:text-3xl font-black text-emerald-600">100%</p>
@@ -185,13 +193,13 @@ export default function LandingPage() {
                       <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">
                         {st.badge}
                       </span>
-                      <span className="text-2xl font-black text-emerald-200">{st.step}</span>
+                      <span className="text-2xl font-black text-emerald-600/40">{st.step}</span>
                     </div>
                     <div className="p-3 bg-emerald-50 text-emerald-700 rounded-2xl inline-block mb-3">
                       <Icon className="h-6 w-6" />
                     </div>
                     <h4 className="font-bold text-gray-900 text-base mb-2">{st.title}</h4>
-                    <p className="text-xs text-gray-500 leading-relaxed">{st.desc}</p>
+                    <p className="text-sm text-gray-600 leading-relaxed">{st.desc}</p>
                   </div>
                 </div>
               );
@@ -235,7 +243,7 @@ export default function LandingPage() {
             <span className="font-black text-xl text-white">CIVIX AI</span>
           </div>
 
-          <p className="text-xs text-slate-500 text-center md:text-left">
+          <p className="text-xs text-slate-400 text-center md:text-left">
             7th Semester B.Tech Internet of Things (IoT) Skill-Based Mini Project (SBMP).<br />
             Simulated demonstration platform for intelligent municipal resolution.
           </p>

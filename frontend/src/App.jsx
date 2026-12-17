@@ -1,7 +1,9 @@
-import React, { Suspense, lazy } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import React, { Suspense, lazy, useEffect } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import LoadingSpinner from './components/LoadingSpinner';
+import { UIProvider } from './context/UIContext';
+import { PageLoader } from './components/LoadingSpinner';
+import LoadError from './components/LoadError';
 
 // Lazy load pages
 const LandingPage = lazy(() => import('./pages/landing/LandingPage'));
@@ -30,24 +32,46 @@ const WorkerTasksPage = lazy(() => import('./pages/worker/WorkerTasksPage'));
 const WorkerTaskDetailPage = lazy(() => import('./pages/worker/WorkerTaskDetailPage'));
 const WorkerPerformancePage = lazy(() => import('./pages/worker/WorkerPerformancePage'));
 
+const homeOf = (user) => `/${user.role}/dashboard`;
+
 function ProtectedRoute({ children, role }) {
-  const { user, loading } = useAuth();
-  if (loading) return <LoadingSpinner />;
-  if (!user) return <Navigate to="/login" replace />;
-  if (role && user.role !== role) return <Navigate to="/" replace />;
+  const { user, loading, offline, retry } = useAuth();
+  const location = useLocation();
+  if (loading) return <PageLoader />;
+  if (offline) return <LoadError message="Cannot reach the server. Check that it is running and you are online." onRetry={retry} />;
+  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  if (role && user.role !== role) return <Navigate to={homeOf(user)} replace />;
   return children;
+}
+
+/** Sign-in and sign-up make no sense for someone who is already signed in. */
+function GuestRoute({ children }) {
+  const { user, loading } = useAuth();
+  const location = useLocation();
+  if (loading) return <PageLoader />;
+  if (!user) return children;
+  const from = location.state?.from;
+  return <Navigate to={from?.startsWith(`/${user.role}/`) ? from : homeOf(user)} replace />;
+}
+
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
+  return null;
 }
 
 export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <Suspense fallback={<LoadingSpinner />}>
+        <UIProvider>
+        <ScrollToTop />
+        <Suspense fallback={<PageLoader />}>
           <Routes>
             {/* Public */}
             <Route path="/" element={<LandingPage />} />
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/register" element={<RegisterPage />} />
+            <Route path="/login" element={<GuestRoute><LoginPage /></GuestRoute>} />
+            <Route path="/register" element={<GuestRoute><RegisterPage /></GuestRoute>} />
 
             {/* Citizen */}
             <Route path="/citizen" element={
@@ -95,6 +119,7 @@ export default function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Suspense>
+        </UIProvider>
       </AuthProvider>
     </BrowserRouter>
   );

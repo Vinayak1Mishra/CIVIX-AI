@@ -23,7 +23,7 @@ flowchart TD
     end
 
     subgraph S3["Spatial & Proximity Intelligence"]
-        DUP --> EMB["MobileNetV3 Image Embeddings"]
+        DUP --> EMB["YOLOv8n Backbone Embeddings"]
         DUP --> HAV["Haversine Spatial Proximity"]
         DUP --> TIM["Temporal Delta Decay"]
         EMB & HAV & TIM --> PROB["Fused Duplicate Probability"]
@@ -94,7 +94,7 @@ Where weights are empirically calibrated:
 $$w_{\text{img}} = 0.50, \quad w_{\text{geo}} = 0.30, \quad w_{\text{time}} = 0.20 \quad (\sum w_i = 1.0)$$
 
 1. **Visual Embedding Cosine Similarity ($S_{\text{cosine}}$):**  
-   Extracted using MobileNetV3-Small penultimate feature vectors ($\mathbf{u}, \mathbf{v} \in \mathbb{R}^{576}$):
+   Extracted from the pooled YOLOv8n backbone ($\mathbf{u}, \mathbf{v} \in \mathbb{R}^{256}$):
    $$S_{\text{cosine}} = \frac{\mathbf{u} \cdot \mathbf{v}}{\|\mathbf{u}\|_2 \|\mathbf{v}\|_2}$$
 
 2. **Geographical Proximity Score ($S_{\text{geo}}$):**  

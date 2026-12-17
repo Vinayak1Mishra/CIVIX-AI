@@ -48,21 +48,27 @@ def calculate_image_hash(image_bytes: bytes) -> str:
     return hashlib.sha256(image_bytes).hexdigest()
 
 
+def box_iou(a: List[float], b: List[float]) -> float:
+    """Overlap of two [x1, y1, x2, y2] boxes: 0 = apart, 1 = identical."""
+    iw = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    ih = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = iw * ih
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
 def calculate_bbox_coverage(boxes: List[List[float]], img_width: int, img_height: int) -> float:
     """
-    Calculate the estimated percentage of the image covered by bounding boxes [x1, y1, x2, y2].
-    Handles bounding box overlap clamping.
+    Percentage of the image covered by bounding boxes [x1, y1, x2, y2].
+    Overlapping boxes are counted once (union area), so the result is never inflated.
     """
     if not boxes or img_width <= 0 or img_height <= 0:
         return 0.0
-
-    total_box_area = 0.0
-    for box in boxes:
-        x1, y1, x2, y2 = box
-        w = max(0.0, float(x2 - x1))
-        h = max(0.0, float(y2 - y1))
-        total_box_area += w * h
-
-    total_img_area = float(img_width * img_height)
-    coverage = (total_box_area / total_img_area) * 100.0
-    return round(min(100.0, max(0.0, coverage)), 2)
+    scale = min(1.0, 400.0 / max(img_width, img_height))
+    gw, gh = max(1, round(img_width * scale)), max(1, round(img_height * scale))
+    mask = np.zeros((gh, gw), dtype=bool)
+    for x1, y1, x2, y2 in boxes:
+        c1, c2 = np.clip(np.round(np.array([x1, x2]) * gw / img_width), 0, gw).astype(int)
+        r1, r2 = np.clip(np.round(np.array([y1, y2]) * gh / img_height), 0, gh).astype(int)
+        mask[r1:r2, c1:c2] = True
+    return round(float(mask.mean() * 100.0), 2)

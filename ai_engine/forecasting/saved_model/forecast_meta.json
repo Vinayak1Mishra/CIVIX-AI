@@ -1,0 +1,38 @@
+{
+  "areas": [
+    "Bannerghatta Road",
+    "Electronic City",
+    "Hebbal",
+    "Jayanagar",
+    "Koramangala",
+    "Marathahalli",
+    "Rajajinagar",
+    "Whitefield"
+  ],
+  "features": [
+    "area_enc",
+    "day_of_week",
+    "month",
+    "is_weekend",
+    "sin_dow",
+    "cos_dow",
+    "sin_month",
+    "cos_month",
+    "lag_1",
+    "lag_2",
+    "lag_7",
+    "lag_14",
+    "rolling_mean_7",
+    "rolling_std_7",
+    "rolling_mean_14"
+  ],
+  "test_rows": 200,
+  "mae": 1.65,
+  "rmse": 2.17,
+  "baseline_mae": 2.07,
+  "residual_p10": -2.044,
+  "residual_p90": 3.253,
+  "history_records": 6200,
+  "history_start": "2026-05-20",
+  "history_end": "2026-11-15"
+}

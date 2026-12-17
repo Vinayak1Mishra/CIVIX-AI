@@ -1,46 +1,49 @@
-import React, { useState, useEffect } from 'react';
-import api from '../../services/api';
+import React, { useState } from 'react';
+import api, { errorText } from '../../services/api';
+import { useUI } from '../../context/UIContext';
+import { useLoad } from '../../lib/useLoad';
+import { formatDateTime } from '../../lib/format';
+import LoadError from '../../components/LoadError';
 import LoadingSpinner from '../../components/LoadingSpinner';
-import EmptyState from '../../components/EmptyState';
 import {
   AlertTriangle,
   CheckCircle,
-  Bell,
-  Activity,
-  ArrowRight,
-  ShieldAlert,
-  Clock
+  RefreshCcw
 } from 'lucide-react';
 
 export default function AdminAlertsPage() {
-  const [alerts, setAlerts] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  const fetchAlerts = async () => {
-    try {
-      const res = await api.get('/api/admin/anomaly-alerts');
-      setAlerts(res.data || []);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchAlerts();
-  }, []);
+  const { toast } = useUI();
+  const [past, setPast] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const { data, loading, error, reload, setData } = useLoad(
+    async () => (await api.get(`/api/admin/anomaly-alerts?acknowledged=${past}`)).data, [past]);
+  const alerts = data || [];
 
   const handleAcknowledge = async (id) => {
     try {
       await api.post(`/api/admin/anomaly-alerts/${id}/acknowledge`);
-      setAlerts(prev => prev.filter(a => a.id !== id));
+      setData((list) => list.filter((a) => a.id !== id));
+      toast('Alert acknowledged.');
     } catch (err) {
-      alert('Action failed: ' + err.message);
+      toast(errorText(err), 'error');
     }
   };
 
-  if (loading) return <LoadingSpinner size="lg" className="py-24" />;
+  const scan = async () => {
+    setScanning(true);
+    try {
+      const { data: found } = await api.post('/api/admin/anomaly-scan');
+      toast(found.new_alerts ? `${found.new_alerts} new surge${found.new_alerts === 1 ? '' : 's'} found.` : 'No new surges found.', 'info');
+      reload();
+    } catch (err) {
+      toast(errorText(err), 'error');
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  if (loading && !data) return <LoadingSpinner size="lg" className="py-24" />;
+  if (error) return <LoadError message={error} onRetry={reload} />;
 
   return (
     <div className="space-y-6">
@@ -51,13 +54,19 @@ export default function AdminAlertsPage() {
             Complaint Surge & Anomaly Alerts
           </h2>
           <p className="text-sm text-gray-500 mt-0.5">
-            Statistical monitoring triggers when daily volume exceeds $z \ge 2.2$ standard deviations from the 14-day rolling baseline.
+            A ward is flagged when its last 2 days are far above its own 14-day average (z-score of 2.2 or more). Checked after every new complaint.
           </p>
         </div>
 
-        <span className="text-xs font-mono font-bold bg-red-100 text-red-800 px-3 py-1.5 rounded-xl border border-red-200 self-start sm:self-auto">
-          {alerts.length} Active Alerts
-        </span>
+        <button onClick={scan} disabled={scanning} className="self-start sm:self-auto shrink-0 px-4 py-2 bg-slate-900 hover:bg-slate-700 text-white rounded-xl text-sm font-bold flex items-center gap-2 disabled:opacity-50">
+          <RefreshCcw className={`h-4 w-4 ${scanning ? 'animate-spin' : ''}`} /> Check now
+        </button>
+      </div>
+
+      <div className="flex gap-1 p-1 bg-gray-200/80 rounded-xl w-fit text-xs font-bold">
+        {[[false, 'Active'], [true, 'Acknowledged']].map(([value, text]) => (
+          <button key={text} onClick={() => setPast(value)} aria-pressed={past === value} className={`px-3 py-1.5 rounded-lg transition-colors ${past === value ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'}`}>{text}</button>
+        ))}
       </div>
 
       {alerts.length === 0 ? (
@@ -65,9 +74,9 @@ export default function AdminAlertsPage() {
           <div className="h-16 w-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-4">
             <CheckCircle className="h-8 w-8" />
           </div>
-          <h3 className="text-lg font-bold text-gray-800">All Municipal Wards Operating Normally</h3>
-          <p className="text-xs text-gray-500 max-w-sm mx-auto mt-1">
-            No anomalous spikes or illegal dumping surges detected in the current rolling evaluation window.
+          <h3 className="text-lg font-bold text-gray-800">{past ? 'No acknowledged alerts yet' : 'All wards look normal'}</h3>
+          <p className="text-sm text-gray-600 max-w-sm mx-auto mt-1">
+            {past ? 'Alerts you acknowledge are kept here.' : 'No ward has more complaints than usual right now.'}
           </p>
         </div>
       ) : (
@@ -78,40 +87,40 @@ export default function AdminAlertsPage() {
               className="bg-white p-6 rounded-3xl border-l-4 border-l-red-600 border border-gray-200 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4"
             >
               <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-xs font-black uppercase text-red-700 bg-red-50 border border-red-200 px-2.5 py-0.5 rounded-md">
-                    {al.alert_type}
-                  </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-bold text-red-800 bg-red-50 border border-red-200 px-2.5 py-0.5 rounded-md">Surge</span>
                   <h4 className="font-bold text-gray-900 text-base">{al.area_name}</h4>
-                  <span className="text-xs text-gray-400">
-                    {al.created_at ? new Date(al.created_at).toLocaleString() : ''}
+                  <span className="text-xs text-gray-500">
+                    {formatDateTime(al.created_at)}
                   </span>
                 </div>
 
-                <p className="text-xs text-gray-700 font-medium leading-relaxed max-w-2xl">
+                <p className="text-sm text-gray-700 leading-relaxed max-w-2xl">
                   {al.alert_message}
                 </p>
 
-                <div className="flex flex-wrap gap-4 text-xs font-mono text-gray-500 pt-1">
-                  <span>Historical Baseline: <strong className="text-gray-800">{al.historical_avg}/day</strong></span>
-                  <span>Observed Count: <strong className="text-red-600 font-bold">{al.current_count}</strong></span>
-                  <span>Anomaly Score ($z$): <strong className="text-red-700 font-bold">{al.anomaly_score}</strong></span>
+                <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-gray-600 pt-1">
+                  <span>Usual: <strong className="text-gray-800">{al.historical_avg} per day</strong></span>
+                  <span>Last 2 days: <strong className="text-red-600 font-bold">{al.current_count}</strong></span>
+                  <span>z-score: <strong className="text-red-700 font-bold">{al.anomaly_score}</strong></span>
                 </div>
 
                 {al.recommended_action && (
-                  <p className="text-xs text-emerald-800 bg-emerald-50/70 p-2.5 rounded-xl border border-emerald-100 font-medium">
-                    Recommended Action: {al.recommended_action}
+                  <p className="text-sm text-emerald-900 bg-emerald-50/70 p-2.5 rounded-xl border border-emerald-100 font-medium">
+                    {al.recommended_action}
                   </p>
                 )}
               </div>
 
-              <button
-                onClick={() => handleAcknowledge(al.id)}
-                className="shrink-0 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold shadow-sm transition-colors flex items-center gap-1.5"
-              >
-                <CheckCircle className="h-4 w-4" />
-                <span>Acknowledge Alert</span>
-              </button>
+              {!past && (
+                <button
+                  onClick={() => handleAcknowledge(al.id)}
+                  className="shrink-0 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold shadow-sm transition-colors flex items-center gap-1.5"
+                >
+                  <CheckCircle className="h-4 w-4" />
+                  <span>Acknowledge Alert</span>
+                </button>
+              )}
             </div>
           ))}
         </div>

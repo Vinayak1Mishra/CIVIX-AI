@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
@@ -6,6 +6,10 @@ import StatsCard from '../../components/StatsCard';
 import { StatusBadge, SeverityBadge } from '../../components/ComplaintStatusBadge';
 import EmptyState from '../../components/EmptyState';
 import LoadingSpinner from '../../components/LoadingSpinner';
+import LoadError from '../../components/LoadError';
+import { useLoad } from '../../lib/useLoad';
+import { formatDate } from '../../lib/format';
+import { pinColor } from '../../lib/options';
 import ComplaintMap from '../../components/ComplaintMap';
 import {
   PlusCircle,
@@ -19,41 +23,16 @@ import {
 
 export default function CitizenDashboard() {
   const { user } = useAuth();
-  const [complaints, setComplaints] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const { data, loading, error, reload } = useLoad(async () => (await api.get('/api/complaints/my?limit=100')).data);
 
-  useEffect(() => {
-    async function loadData() {
-      try {
-        const res = await api.get('/api/complaints/my?limit=10');
-        setComplaints(res.data.items || []);
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    loadData();
-  }, []);
+  if (loading && !data) return <LoadingSpinner size="lg" className="py-24" />;
+  if (error) return <LoadError message={error} onRetry={reload} />;
 
-  if (loading) return <LoadingSpinner size="lg" className="py-24" />;
+  const { items: complaints, total, counts } = data;
+  const resolved = counts.resolved || 0;
+  const pending = total - resolved - (counts.rejected || 0);
 
-  const pending = complaints.filter(c => !['resolved', 'rejected'].includes(c.status));
-  const resolved = complaints.filter(c => c.status === 'resolved');
-
-  // Map markers for citizen's complaints
-  const mapMarkers = complaints.map(c => ({
-    id: c.id,
-    complaint_id: c.complaint_id,
-    lat: c.latitude,
-    lon: c.longitude,
-    status: c.status,
-    severity: c.severity,
-    waste_category: c.waste_category,
-    title: c.title,
-    address: c.address,
-    color: c.status === 'resolved' ? 'green' : (['in_progress', 'verification_pending'].includes(c.status) ? 'orange' : 'red')
-  }));
+  const mapMarkers = complaints.map((c) => ({ ...c, lat: c.latitude, lon: c.longitude, color: pinColor(c.status) }));
 
   return (
     <div className="space-y-6">
@@ -65,7 +44,7 @@ export default function CitizenDashboard() {
             Welcome, {user?.full_name || 'Citizen'}!
           </h2>
           <p className="mt-2 text-emerald-100 text-sm leading-relaxed">
-            Report public waste dumping, track municipal worker cleanups in real-time, and verify resolution with AI vision.
+            Report public waste dumping, follow the cleanup live, and verify resolution with AI vision.
           </p>
 
           <div className="mt-6">
@@ -84,23 +63,23 @@ export default function CitizenDashboard() {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatsCard
           title="Total Reports Submitted"
-          value={complaints.length}
+          value={total}
           icon={FileText}
-          description="Total citizen submissions"
+          description="All complaints you have sent"
         />
         <StatsCard
           title="Pending / In Progress"
-          value={pending.length}
+          value={pending}
           icon={Clock}
           color="amber"
           description="Awaiting cleanup or verification"
         />
         <StatsCard
           title="Cleaned & Verified"
-          value={resolved.length}
+          value={resolved}
           icon={CheckCircle2}
           color="emerald"
-          description="AI verified & admin approved"
+          description="Approved by an administrator"
         />
       </div>
 
@@ -112,13 +91,12 @@ export default function CitizenDashboard() {
               <MapPin className="h-4 w-4 text-emerald-600" />
               My Reported Locations Map
             </h3>
-            <span className="text-xs text-gray-400 font-medium">{complaints.length} locations mapped</span>
+            <span className="text-xs text-gray-500 font-medium">{complaints.length} locations mapped</span>
           </div>
           <ComplaintMap
             complaints={mapMarkers}
             height="320px"
-            center={complaints[0]?.latitude ? [complaints[0].latitude, complaints[0].longitude] : [12.9352, 77.6245]}
-            zoom={13}
+            renderAction={(c) => <Link to={`/citizen/complaints/${c.id}`} className="font-bold">Details</Link>}
           />
         </div>
       )}
@@ -151,15 +129,15 @@ export default function CitizenDashboard() {
             {complaints.slice(0, 5).map((comp) => (
               <div key={comp.id} className="py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/60 rounded-xl px-2 transition-colors">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 mb-1">
+                  <div className="flex flex-wrap items-center gap-2 mb-1">
                     <span className="font-mono text-xs font-bold text-slate-900">{comp.complaint_id}</span>
                     <StatusBadge status={comp.status} />
                     <SeverityBadge severity={comp.severity} />
                   </div>
                   <p className="text-sm font-semibold text-gray-800 truncate">{comp.title}</p>
-                  <p className="text-xs text-gray-400 flex items-center gap-3 mt-0.5">
+                  <p className="text-xs text-gray-500 flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5">
                     <span className="flex items-center gap-1"><MapPin className="h-3 w-3" /> {comp.address || 'Location provided'}</span>
-                    <span className="flex items-center gap-1"><Calendar className="h-3 w-3" /> {new Date(comp.created_at).toLocaleDateString()}</span>
+                    <span className="flex items-center gap-1"><Calendar className="h-3 w-3" /> {formatDate(comp.created_at)}</span>
                   </p>
                 </div>
 

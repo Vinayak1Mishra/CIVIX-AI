@@ -1,166 +1,135 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import api from '../../services/api';
+import { useLoad } from '../../lib/useLoad';
+import { formatDay, hours, percent } from '../../lib/format';
+import { CategoryDonut, ForecastChart, TrendChart, WardChart } from '../../components/Charts';
+import LoadError from '../../components/LoadError';
 import LoadingSpinner from '../../components/LoadingSpinner';
-import {
-  TrendingUp,
-  Cpu,
-  Calendar,
-  AlertTriangle,
-  Info,
-  Layers,
-  ArrowUpRight
-} from 'lucide-react';
-import {
-  ResponsiveContainer,
-  ComposedChart,
-  Line,
-  Area,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  Legend,
-  CartesianGrid
-} from 'recharts';
+import StatsCard from '../../components/StatsCard';
+import { CheckCircle2, Clock, Cpu, Info, MapPin, Star, Timer, TrendingUp } from 'lucide-react';
+
+const CARD = 'bg-white p-5 sm:p-6 rounded-3xl border border-gray-200/80 shadow-sm space-y-4';
+
+/** City total per day. Ranges of separate wards are combined as independent errors, not simply added up. */
+function cityForecast(rows) {
+  const days = {};
+  rows.forEach((f) => {
+    const d = (days[f.forecast_date] ??= { date: f.forecast_date, predicted: 0, low: 0, high: 0 });
+    d.predicted += f.predicted_complaints;
+    d.low += (f.predicted_complaints - f.confidence_interval_low) ** 2;
+    d.high += (f.confidence_interval_high - f.predicted_complaints) ** 2;
+  });
+  return Object.values(days).sort((a, b) => a.date.localeCompare(b.date)).map((d) => ({
+    ...d, range: [Math.max(0, d.predicted - Math.sqrt(d.low)), d.predicted + Math.sqrt(d.high)],
+  }));
+}
 
 export default function AdminAnalyticsPage() {
-  const [forecasts, setForecasts] = useState([]);
-  const [trends, setTrends] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    async function loadAnalytics() {
-      try {
-        const [fcRes, trRes] = await Promise.all([
-          api.get('/api/analytics/forecast?days_ahead=7'),
-          api.get('/api/analytics/trends')
-        ]);
-        setForecasts(fcRes.data || []);
-        setTrends(trRes.data || []);
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    loadAnalytics();
-  }, []);
-
-  if (loading) return <LoadingSpinner size="lg" className="py-24" />;
-
-  // Aggregate forecast per date
-  const dateAggMap = {};
-  forecasts.forEach(f => {
-    const d = f.forecast_date;
-    if (!dateAggMap[d]) {
-      dateAggMap[d] = {
-        date: d,
-        predicted: 0,
-        low_ci: 0,
-        high_ci: 0,
-        count: 0
-      };
-    }
-    dateAggMap[d].predicted += f.predicted_complaints;
-    dateAggMap[d].low_ci += f.confidence_interval_low;
-    dateAggMap[d].high_ci += f.confidence_interval_high;
-    dateAggMap[d].count += 1;
+  const [days, setDays] = useState(30);
+  const past = useLoad(async () => (await api.get(`/api/analytics/overview?days=${days}`)).data, [days]);
+  const future = useLoad(async () => {
+    const [f, m] = await Promise.all([api.get('/api/analytics/forecast?days_ahead=7'), api.get('/api/analytics/forecast/model')]);
+    return { rows: f.data, model: m.data };
   });
 
-  const forecastChartData = Object.values(dateAggMap).sort((a, b) => a.date.localeCompare(b.date));
+  if ((past.loading && !past.data)) return <LoadingSpinner size="lg" className="py-24" />;
+  if (past.error) return <LoadError message={past.error} onRetry={past.reload} />;
+
+  const o = past.data;
+  const model = future.data?.model;
+  const wards = future.data ? [...new Set(future.data.rows.map((f) => f.area_name))].map((area) => {
+    const list = future.data.rows.filter((f) => f.area_name === area);
+    return { area, total: list.reduce((s, f) => s + f.predicted_complaints, 0), peak: list.reduce((m, f) => (f.predicted_complaints > m.predicted_complaints ? f : m)) };
+  }).sort((a, b) => b.total - a.total) : [];
+  const average = wards.reduce((s, w) => s + w.total, 0) / (wards.length || 1);
 
   return (
     <div className="space-y-6">
-      {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-black text-gray-900 tracking-tight">Predictive Analytics & Forecasting</h2>
-          <p className="text-sm text-gray-500 mt-0.5">
-            Area-wise municipal collection demand forecasting powered by trained XGBoost models.
-          </p>
+          <p className="text-sm text-gray-600 mt-0.5">How the city is doing now, and what to expect next week.</p>
         </div>
-
-        <div className="p-2.5 bg-emerald-50 text-emerald-800 rounded-2xl border border-emerald-200 text-xs font-semibold flex items-center gap-2">
-          <Cpu className="h-4 w-4 text-emerald-600" />
-          <span>Model: XGBoost Regressor (Test MAE: 1.65 complaints/day)</span>
+        <div className="flex gap-1 p-1 bg-gray-200/80 rounded-xl w-fit text-xs font-bold shrink-0" role="group" aria-label="Period">
+          {[7, 30, 90].map((d) => (
+            <button key={d} onClick={() => setDays(d)} aria-pressed={days === d} className={`px-3 py-1.5 rounded-lg transition-colors ${days === d ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'}`}>
+              {d} days
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* 7-Day Collection Demand Surge Chart */}
-      <div className="bg-white p-6 sm:p-8 rounded-3xl border border-gray-200/80 shadow-sm space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <StatsCard title="Resolved" value={percent(o.resolution_rate)} icon={CheckCircle2} description={`Of ${o.total} complaints received`} />
+        <StatsCard title="Cleaned on Time" value={percent(o.sla_compliance)} icon={Timer} color="blue" description="Resolved before the deadline" />
+        <StatsCard title="Average Time" value={hours(o.avg_resolution_hours)} icon={Clock} color="amber" description="From report to resolved" />
+        <StatsCard title="Citizen Rating" value={o.avg_rating ? `${o.avg_rating} / 5` : '—'} icon={Star} color="purple" description={`${o.rating_count} rating${o.rating_count === 1 ? '' : 's'}`} />
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        <div className={CARD}>
+          <h3 className="font-bold text-gray-900 text-base flex items-center gap-2"><TrendingUp className="h-4 w-4 text-emerald-600" /> Complaints per Day</h3>
+          <TrendChart data={o.daily_trend} />
+        </div>
+        <div className={CARD}>
+          <h3 className="font-bold text-gray-900 text-base">Waste Categories</h3>
+          <CategoryDonut counts={o.by_category} />
+        </div>
+      </div>
+
+      <div className={CARD}>
+        <h3 className="font-bold text-gray-900 text-base flex items-center gap-2"><MapPin className="h-4 w-4 text-emerald-600" /> Complaints by Ward</h3>
+        {o.by_area.length ? <WardChart data={o.by_area} /> : <p className="text-sm text-gray-600">No complaints in this period.</p>}
+      </div>
+
+      {/* Forecast */}
+      <div className={CARD}>
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
           <div>
-            <h3 className="font-bold text-gray-900 text-base flex items-center gap-2">
-              <TrendingUp className="h-5 w-5 text-emerald-600" />
-              7-Day Forward City Collection Demand Projection
-            </h3>
-            <p className="text-xs text-gray-500">
-              Aggregated projected complaint volume across city wards with lower and upper confidence intervals.
-            </p>
+            <h3 className="font-bold text-gray-900 text-base flex items-center gap-2"><TrendingUp className="h-5 w-5 text-emerald-600" /> 7-Day City Demand Forecast</h3>
+            <p className="text-sm text-gray-600">Expected complaints across all 8 wards.</p>
           </div>
-          <span className="text-[10px] font-mono font-bold bg-slate-100 text-slate-700 px-3 py-1 rounded-full uppercase">
-            Confidence Interval (70% - 135%)
-          </span>
+          {model && (
+            <div className="px-3 py-2 bg-emerald-50 text-emerald-900 rounded-2xl border border-emerald-200 text-xs font-semibold flex items-center gap-2">
+              <Cpu className="h-4 w-4 text-emerald-600 shrink-0" />
+              <span>XGBoost, off by {model.mae} complaints per ward per day on average</span>
+            </div>
+          )}
         </div>
 
-        <div className="h-80 w-full pt-4">
-          <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={forecastChartData} margin={{ top: 10, right: 20, bottom: 0, left: -10 }}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-              <XAxis dataKey="date" tick={{ fontSize: 11 }} tickLine={false} />
-              <YAxis tick={{ fontSize: 11 }} tickLine={false} />
-              <Tooltip contentStyle={{ fontSize: '12px', borderRadius: '12px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' }} />
-              <Legend verticalAlign="top" height={36} iconType="circle" />
-              <Area type="monotone" dataKey="high_ci" fill="#d1fae5" stroke="#a7f3d0" name="Upper Confidence Interval" />
-              <Bar dataKey="predicted" fill="#059669" radius={[6, 6, 0, 0]} name="Expected Complaint Volume" />
-              <Line type="monotone" dataKey="low_ci" stroke="#10b981" strokeWidth={2} strokeDasharray="4 4" name="Lower Confidence Interval" />
-            </ComposedChart>
-          </ResponsiveContainer>
-        </div>
-
-        <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 text-[11px] text-gray-500 flex items-start gap-2">
-          <Info className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
-          <span>
-            Predictions are generated from 6,200 historical temporal records with zero forward leakage. Models incorporate lagged complaint velocity ($t-1, t-7, t-14$), rolling 7-day variance, and calendar periodicity.
-          </span>
-        </div>
+        {future.error ? <LoadError message={future.error} onRetry={future.reload} /> : !future.data ? <LoadingSpinner className="py-24" /> : (
+          <>
+            <ForecastChart data={cityForecast(future.data.rows)} />
+            <p className="p-3 bg-slate-50 rounded-2xl border border-slate-200 text-xs text-gray-700 flex items-start gap-2">
+              <Info className="h-4 w-4 text-emerald-600 shrink-0" />
+              <span>
+                The model learned from {model.history_records.toLocaleString('en-IN')} simulated records ({formatDay(model.history_start)} to {formatDay(model.history_end, { day: 'numeric', month: 'short', year: 'numeric' })}), so these numbers
+                show how the forecast works and are not a prediction for the real city. Simply repeating last week would be off by {model.baseline_mae}.
+              </span>
+            </p>
+          </>
+        )}
       </div>
 
-      {/* Ward-wise Demand Breakdown */}
-      <div className="bg-white p-6 sm:p-8 rounded-3xl border border-gray-200/80 shadow-sm space-y-4">
-        <h3 className="font-bold text-gray-900 text-base">Ward-Wise 7-Day Forecast Grid</h3>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {Array.from(new Set(forecasts.map(f => f.area_name))).map(area => {
-            const areaForecasts = forecasts.filter(f => f.area_name === area);
-            const totalProj = areaForecasts.reduce((sum, f) => sum + f.predicted_complaints, 0);
-            const maxDay = areaForecasts.reduce((max, f) => f.predicted_complaints > max.predicted_complaints ? f : max, areaForecasts[0] || {});
-
-            return (
-              <div key={area} className="p-5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="font-bold text-gray-900 text-sm">{area}</h4>
-                  <span className="text-xs font-mono font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full">
-                    ~{totalProj} total
+      {wards.length > 0 && (
+        <div className={CARD}>
+          <h3 className="font-bold text-gray-900 text-base">Forecast by Ward, Next 7 Days</h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+            {wards.map((w) => (
+              <div key={w.area} className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
+                <div className="flex items-start justify-between gap-2">
+                  <h4 className="font-bold text-gray-900 text-sm">{w.area}</h4>
+                  <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap ${w.total > average * 1.15 ? 'bg-amber-100 text-amber-950' : 'bg-emerald-100 text-emerald-900'}`}>
+                    {w.total > average * 1.15 ? 'Add a squad' : 'Routine'}
                   </span>
                 </div>
-
-                <div className="text-xs text-gray-600 space-y-1">
-                  <p>Highest Demand Day: <strong className="text-gray-900">{maxDay?.forecast_date}</strong></p>
-                  <p>Peak Single-Day Expectation: <strong className="text-emerald-700">{maxDay?.predicted_complaints} complaints</strong></p>
-                </div>
-
-                <div className="pt-2 border-t border-slate-200 flex justify-between items-center text-[11px] text-gray-500">
-                  <span>Resource Level:</span>
-                  <span className={`font-bold ${totalProj > 50 ? 'text-red-600' : 'text-emerald-700'}`}>
-                    {totalProj > 50 ? 'High Squad Allocation' : 'Standard Routine'}
-                  </span>
-                </div>
+                <p className="text-2xl font-bold text-gray-900 mt-2">{Math.round(w.total)}</p>
+                <p className="text-xs text-gray-600">complaints, busiest on {formatDay(w.peak.forecast_date, { weekday: 'short', day: 'numeric', month: 'short' })}</p>
               </div>
-            );
-          })}
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

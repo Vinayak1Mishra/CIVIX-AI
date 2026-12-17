@@ -1,5 +1,7 @@
 # CIVIX AI — Deep AI/ML Model Authenticity & Algorithm Execution Audit Report
 
+> This report describes version 1 and is kept for reference. For the current state see the [README](../README.md) and run `python -m pytest`.
+
 **Project Title:** CIVIX AI – AI-Powered Smart Garbage Complaint, Predictive Monitoring and Intelligent Municipal Resolution System  
 **Academic Context:** 7th Semester B.Tech IoT Skill-Based Mini Project (SBMP)  
 **Evaluation Scope:** Verification of Genuine AI/ML Model Execution vs. Simulation / Placeholders  

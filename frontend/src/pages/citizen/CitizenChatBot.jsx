@@ -1,8 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import api from '../../services/api';
-import { Bot, Send, User, Sparkles, HelpCircle } from 'lucide-react';
+import { useUI } from '../../context/UIContext';
+import RichText from '../../components/RichText';
+import { Bot, Send, User, RotateCcw } from 'lucide-react';
 
 const SUGGESTED_QUESTIONS = [
+  'Track my complaints',
   'How do I report garbage?',
   'Explain waste categories',
   'What does verification pending mean?',
@@ -10,14 +13,15 @@ const SUGGESTED_QUESTIONS = [
   'How long does resolution take?'
 ];
 
+const WELCOME = {
+  id: 'welcome',
+  role: 'assistant',
+  content: 'Hello! I am your CIVIX AI Civic Assistant. Ask me how to report waste, where your complaint has reached, or which bin something belongs in.'
+};
+
 export default function CitizenChatBot() {
-  const [messages, setMessages] = useState([
-    {
-      id: 'welcome',
-      role: 'assistant',
-      content: 'Hello! I am your CIVIX AI Civic Assistant. How can I help you today? You can ask me how to report waste, check complaint progress, or learn about municipal segregation guidelines.'
-    }
-  ]);
+  const { ask, toast } = useUI();
+  const [messages, setMessages] = useState([WELCOME]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const scrollRef = useRef(null);
@@ -40,7 +44,17 @@ export default function CitizenChatBot() {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages]);
+  }, [messages, sending]);
+
+  const clearChat = async () => {
+    if ((await ask({ title: 'Start a new conversation?', message: 'The messages here will be deleted.', confirm: 'Start new', danger: true })) === null) return;
+    try {
+      await api.delete('/api/chatbot/history');
+      setMessages([WELCOME]);
+    } catch {
+      toast('The conversation could not be cleared.', 'error');
+    }
+  };
 
   const handleSend = async (textToSend) => {
     const text = textToSend || input;
@@ -59,7 +73,7 @@ export default function CitizenChatBot() {
       const errMsg = {
         id: (Date.now() + 1).toString(),
         role: 'assistant',
-        content: 'I apologize, but I could not connect to the municipal assistant service. Please try again shortly.'
+        content: 'I could not reach the server. Please try again in a moment.'
       };
       setMessages(prev => [...prev, errMsg]);
     } finally {
@@ -68,7 +82,7 @@ export default function CitizenChatBot() {
   };
 
   return (
-    <div className="bg-white rounded-3xl border border-gray-200/80 shadow-sm flex flex-col h-[650px] max-w-3xl mx-auto overflow-hidden">
+    <div className="bg-white rounded-3xl border border-gray-200/80 shadow-sm flex flex-col h-[calc(100dvh-11rem)] md:h-[calc(100dvh-7rem)] min-h-[420px] max-h-[760px] max-w-3xl mx-auto overflow-hidden">
       {/* Chat Header */}
       <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-700 to-emerald-900 text-white flex items-center gap-3">
         <div className="p-2.5 bg-white/10 rounded-2xl backdrop-blur-sm">
@@ -76,12 +90,17 @@ export default function CitizenChatBot() {
         </div>
         <div>
           <h2 className="font-black text-lg tracking-tight">AI Civic Assistant</h2>
-          <p className="text-xs text-emerald-200">Natural Language Civic Help & Complaint Tracking</p>
+          <p className="text-xs text-emerald-100">Civic help and complaint tracking</p>
         </div>
+        {messages.length > 1 && (
+          <button onClick={clearChat} className="ml-auto flex items-center gap-1.5 text-xs font-semibold text-emerald-50 hover:bg-white/10 px-3 py-1.5 rounded-lg transition-colors">
+            <RotateCcw className="h-3.5 w-3.5" /> New chat
+          </button>
+        )}
       </div>
 
       {/* Message List */}
-      <div ref={scrollRef} className="flex-1 p-4 sm:p-6 overflow-y-auto space-y-4 bg-slate-50/50">
+      <div ref={scrollRef} aria-live="polite" className="flex-1 p-4 sm:p-6 overflow-y-auto space-y-4 bg-slate-50/50">
         {messages.map((m) => (
           <div
             key={m.id}
@@ -98,21 +117,21 @@ export default function CitizenChatBot() {
             </div>
 
             <div
-              className={`p-4 rounded-2xl max-w-[80%] text-xs leading-relaxed whitespace-pre-wrap ${
+              className={`p-4 rounded-2xl max-w-[82%] text-sm leading-relaxed whitespace-pre-wrap break-words ${
                 m.role === 'user'
                   ? 'bg-slate-900 text-white rounded-tr-none'
-                  : 'bg-white text-gray-800 border border-gray-200/80 shadow-sm rounded-tl-none font-medium'
+                  : 'bg-white text-gray-800 border border-gray-200/80 shadow-sm rounded-tl-none'
               }`}
             >
-              {m.content}
+              <RichText text={m.content} />
             </div>
           </div>
         ))}
 
         {sending && (
-          <div className="flex items-center gap-2 text-xs text-emerald-700 font-semibold p-2">
-            <Sparkles className="h-4 w-4 animate-spin text-emerald-600" />
-            <span>Assistant is typing...</span>
+          <div className="flex items-center gap-3" role="status">
+            <div className="h-8 w-8 rounded-full flex items-center justify-center bg-emerald-600 text-white"><Bot className="h-4 w-4" /></div>
+            <span className="text-sm text-gray-600">Typing…</span>
           </div>
         )}
       </div>
@@ -124,7 +143,7 @@ export default function CitizenChatBot() {
             key={i}
             onClick={() => handleSend(q)}
             disabled={sending}
-            className="px-3 py-1.5 rounded-full bg-slate-100 hover:bg-emerald-50 hover:text-emerald-800 text-[11px] font-semibold text-gray-600 shrink-0 border border-gray-200 transition-colors"
+            className="px-3 py-1.5 rounded-full bg-slate-100 hover:bg-emerald-50 hover:text-emerald-800 text-xs font-semibold text-gray-700 shrink-0 border border-gray-200 transition-colors"
           >
             {q}
           </button>
@@ -143,11 +162,14 @@ export default function CitizenChatBot() {
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Ask a question or track complaint (e.g., CVX-2026-00052)..."
-          className="flex-1 px-4 py-2.5 rounded-xl border border-gray-300 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium"
+          aria-label="Your message"
+          maxLength={1000}
+          placeholder="Ask a question or type a complaint ID"
+          className="flex-1 min-w-0 px-4 py-2.5 rounded-xl border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium"
         />
         <button
           type="submit"
+          aria-label="Send message"
           disabled={sending || !input.trim()}
           className="p-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl shadow-md transition-colors disabled:opacity-50"
         >

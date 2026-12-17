@@ -1,37 +1,23 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import api from '../../services/api';
 import StatsCard from '../../components/StatsCard';
 import LoadingSpinner from '../../components/LoadingSpinner';
+import LoadError from '../../components/LoadError';
+import { useLoad } from '../../lib/useLoad';
+import { hours, percent } from '../../lib/format';
 import {
   BarChart2,
   CheckCircle,
   Clock,
   ShieldCheck,
-  Award,
-  AlertCircle
+  Award
 } from 'lucide-react';
 
 export default function WorkerPerformancePage() {
-  const [perf, setPerf] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const { data: perf, loading, error, reload } = useLoad(async () => (await api.get('/api/worker/performance')).data);
 
-  useEffect(() => {
-    async function fetchPerf() {
-      try {
-        const res = await api.get('/api/worker/performance');
-        setPerf(res.data);
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    fetchPerf();
-  }, []);
-
-  if (loading) return <LoadingSpinner size="lg" className="py-24" />;
-
-  const successRate = perf?.verification_success_rate ? ((perf.verification_success_rate) * 100).toFixed(0) : '85';
+  if (loading && !perf) return <LoadingSpinner size="lg" className="py-24" />;
+  if (error) return <LoadError message={error} onRetry={reload} />;
 
   return (
     <div className="space-y-6">
@@ -45,24 +31,26 @@ export default function WorkerPerformancePage() {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         <StatsCard
           title="Total Completed"
-          value={perf?.total_completed || 0}
+          value={perf.total_completed}
           icon={CheckCircle}
           color="emerald"
         />
         <StatsCard
           title="Active Cleaning"
-          value={perf?.in_progress || 0}
+          value={perf.in_progress}
           icon={Clock}
           color="amber"
         />
         <StatsCard
           title="Avg Resolution Time"
-          value={perf?.avg_resolution_hours ? `${perf.avg_resolution_hours}h` : '16.5h'}
+          value={hours(perf.avg_resolution_hours)}
+          description="From assignment to cleaning photo"
           icon={BarChart2}
         />
         <StatsCard
-          title="AI Verification Pass Rate"
-          value={`${successRate}%`}
+          title="Approved First Time"
+          value={percent(perf.verification_success_rate)}
+          description={perf.reviewed ? `${perf.reviewed} cleanings reviewed` : 'No cleanings reviewed yet'}
           icon={ShieldCheck}
           color="emerald"
         />
@@ -75,15 +63,15 @@ export default function WorkerPerformancePage() {
           Field Operative Guidelines & AI Quality Standards
         </h3>
 
-        <div className="space-y-3 text-xs text-gray-600 leading-relaxed">
+        <div className="space-y-3 text-sm text-gray-700 leading-relaxed">
           <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
             <p className="font-bold text-gray-900 mb-1">1. Photo Angle Consistency</p>
-            <p>Always capture your after-cleaning photograph from the same perspective and distance as the citizen's original report to maximize YOLO comparative scoring accuracy.</p>
+            <p>Always capture your after-cleaning photograph from the same perspective and distance as the citizen's original report so the AI can compare the two photos fairly.</p>
           </div>
 
           <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
             <p className="font-bold text-gray-900 mb-1">2. Complete Debris Clearance</p>
-            <p>Ensure no loose plastic bags, beverage containers, or paper scraps are left in the immediate vicinity. Cleanliness improvement must exceed 70% to trigger automated verification approval.</p>
+            <p>Ensure no loose plastic bags, beverage containers, or paper scraps are left in the immediate vicinity. The AI marks a cleaning as passed when at least 70% of the garbage is gone; an administrator then approves it.</p>
           </div>
 
           <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200">

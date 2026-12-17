@@ -1,110 +1,79 @@
 import uuid
-import math
-from datetime import datetime
-from typing import List
+from collections import Counter
+from datetime import datetime, timedelta
+
 from sqlalchemy.orm import Session
-from app.models.models import Hotspot, Complaint, ComplaintStatus
+
+from ai_engine.duplicate_detection.detector import haversine_meters
+from app.models.models import AnomalyAlert, Complaint, Hotspot, utcnow
+from app.services.areas import area_for
+
+EPS_METERS, MIN_SAMPLES, WINDOW_DAYS = 300.0, 3, 45
 
 
-def haversine_distance(lat1, lon1, lat2, lon2) -> float:
-    """Return distance in meters between two lat/lon points."""
-    R = 6371000
-    phi1, phi2 = math.radians(lat1), math.radians(lat2)
-    dphi = math.radians(lat2 - lat1)
-    dlambda = math.radians(lon2 - lon1)
-    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
-    return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+def run_hotspot_detection(db: Session):
+    """Re-cluster the last 45 days of complaints (DBSCAN) and bring the stored hotspots up to date."""
+    from ai_engine.hotspot_detection.detector import detect_hotspots
 
+    rows = db.query(Complaint).filter(Complaint.status != "rejected",
+                                      Complaint.created_at >= utcnow() - timedelta(days=WINDOW_DAYS)).all()
+    by_id = {str(c.id): c for c in rows}
+    clusters = detect_hotspots([{
+        "id": str(c.id), "latitude": c.latitude, "longitude": c.longitude, "created_at": c.created_at,
+        "severity": c.severity or "medium", "waste_category": c.waste_category,
+        "area_name": area_for(c.latitude, c.longitude, c.address),
+    } for c in rows], eps_meters=EPS_METERS, min_samples=MIN_SAMPLES, time_window_days=WINDOW_DAYS)
 
-def run_hotspot_detection(db: Session, eps_meters: float = 300, min_samples: int = 3):
-    """DBSCAN-based hotspot detection on recent complaint coordinates."""
-    try:
-        import numpy as np
-        from sklearn.cluster import DBSCAN
-    except ImportError:
-        return []
-
-    # Get active complaints
-    complaints = db.query(Complaint).filter(
-        Complaint.status.notin_([ComplaintStatus.rejected, ComplaintStatus.resolved]),
-        Complaint.latitude.isnot(None),
-        Complaint.longitude.isnot(None)
-    ).all()
-
-    if len(complaints) < min_samples:
-        return []
-
-    coords = np.array([[c.latitude, c.longitude] for c in complaints])
-    # Convert eps to radians for haversine metric
-    eps_rad = eps_meters / 6371000.0
-
-    db_scan = DBSCAN(eps=eps_rad, min_samples=min_samples, algorithm="ball_tree", metric="haversine")
-    labels = db_scan.fit_predict(np.radians(coords))
-
-    hotspots = []
-    unique_labels = set(labels) - {-1}
-
-    for label in unique_labels:
-        mask = labels == label
-        cluster_complaints = [complaints[i] for i in range(len(complaints)) if mask[i]]
-
-        center_lat = sum(c.latitude for c in cluster_complaints) / len(cluster_complaints)
-        center_lon = sum(c.longitude for c in cluster_complaints) / len(cluster_complaints)
-
-        # Calculate radius as max distance from center
-        radius = max(
-            haversine_distance(center_lat, center_lon, c.latitude, c.longitude)
-            for c in cluster_complaints
-        )
-
-        severity_scores = {"low": 1, "medium": 2, "high": 3, "critical": 4}
-        avg_sev = sum(
-            severity_scores.get(c.severity.value if hasattr(c.severity, "value") else str(c.severity), 2)
-            for c in cluster_complaints
-        ) / len(cluster_complaints)
-
-        waste_cats = {}
-        for c in cluster_complaints:
-            cat = c.waste_category.value if hasattr(c.waste_category, "value") else str(c.waste_category)
-            waste_cats[cat] = waste_cats.get(cat, 0) + 1
-
-        risk_score = min(10.0, (len(cluster_complaints) * 0.4 + avg_sev * 1.5))
-
-        # Check if hotspot already exists near this center
-        existing = db.query(Hotspot).filter(Hotspot.is_active == True).all()
-        already_exists = False
-        for h in existing:
-            if haversine_distance(center_lat, center_lon, h.center_latitude, h.center_longitude) < eps_meters:
-                # Update existing
-                h.complaint_count = len(cluster_complaints)
-                h.avg_severity = round(avg_sev, 2)
-                h.risk_score = round(risk_score, 2)
-                h.waste_categories = waste_cats
-                h.last_reported_at = datetime.utcnow()
-                already_exists = True
-                hotspots.append(h)
-                break
-
-        if not already_exists:
-            code = f"HS-{datetime.utcnow().strftime('%Y%m')}-{label + 1:03d}"
-            hotspot = Hotspot(
-                id=str(uuid.uuid4()),
-                hotspot_code=code,
-                area_name=f"Hotspot Zone {label + 1}",
-                center_latitude=round(center_lat, 6),
-                center_longitude=round(center_lon, 6),
-                radius_meters=round(radius, 1),
-                complaint_count=len(cluster_complaints),
-                recurrence_frequency=round(len(cluster_complaints) / max(1, 7), 2),
-                avg_severity=round(avg_sev, 2),
-                risk_score=round(risk_score, 2),
-                waste_categories=waste_cats,
-                last_reported_at=datetime.utcnow(),
-                detected_at=datetime.utcnow(),
-                is_active=True
-            )
-            db.add(hotspot)
-            hotspots.append(hotspot)
-
+    old = db.query(Hotspot).all()
+    numbers = [int(h.hotspot_code.rsplit("-", 1)[1]) for h in old if h.hotspot_code.rsplit("-", 1)[-1].isdigit()]
+    next_no = max(numbers, default=0) + 1
+    unused, result = list(old), []
+    for cl in clusters:
+        members = [by_id[i] for i in cl["complaint_ids"]]
+        lat, lon = cl["center_latitude"], cl["center_longitude"]
+        near = [h for h in unused if h.center_latitude is not None
+                and haversine_meters(lat, lon, h.center_latitude, h.center_longitude) < EPS_METERS]
+        if near:
+            h = min(near, key=lambda x: haversine_meters(lat, lon, x.center_latitude, x.center_longitude))
+            unused.remove(h)
+        else:
+            h = Hotspot(id=str(uuid.uuid4()), hotspot_code=f"HS-{next_no:03d}", detected_at=utcnow())
+            next_no += 1
+            db.add(h)
+        h.area_name = Counter(area_for(c.latitude, c.longitude, c.address) for c in members).most_common(1)[0][0]
+        h.center_latitude, h.center_longitude = lat, lon
+        h.radius_meters = round(max(60.0, max(haversine_meters(lat, lon, c.latitude, c.longitude) for c in members)), 1)
+        h.complaint_count, h.recurrence_frequency = cl["complaint_count"], cl["recurrence_frequency"]
+        h.avg_severity, h.risk_score, h.waste_categories = cl["avg_severity"], cl["risk_score"], cl["waste_categories"]
+        h.last_reported_at, h.is_active = max(c.created_at for c in members), True
+        result.append(h)
+    for h in unused:  # no longer a cluster
+        h.is_active = False
     db.flush()
-    return hotspots
+    return result
+
+
+def run_anomaly_scan(db: Session):
+    """Compare each ward's last 2 days with its 14-day average and store any new surge alert."""
+    from ai_engine.anomaly_detection.detector import detect_area_anomalies
+
+    rows = db.query(Complaint).filter(Complaint.created_at >= utcnow() - timedelta(days=17)).all()
+    found = detect_area_anomalies([{"area_name": area_for(c.latitude, c.longitude, c.address),
+                                    "created_at": c.created_at} for c in rows])
+    since = datetime.combine(utcnow().date(), datetime.min.time())
+    created = []
+    for a in found:
+        today = db.query(AnomalyAlert).filter(AnomalyAlert.area_name == a["area_name"],
+                                              AnomalyAlert.created_at >= since).first()
+        if today:  # one alert per ward per day; refresh its numbers if nobody has handled it yet
+            if not today.is_acknowledged:
+                today.current_count, today.anomaly_score = a["current_count"], a["anomaly_score"]
+                today.historical_avg, today.alert_message = a["historical_avg"], a["alert_message"]
+            continue
+        alert = AnomalyAlert(id=str(uuid.uuid4()), created_at=utcnow(), is_acknowledged=False,
+                             **{k: a[k] for k in ("area_name", "alert_type", "historical_avg", "current_count",
+                                                  "anomaly_score", "alert_message", "recommended_action")})
+        db.add(alert)
+        created.append(alert)
+    db.flush()
+    return created

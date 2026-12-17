@@ -1,8 +1,11 @@
 """
 CIVIX AI - Dual-Pipeline Computer Vision Inference Engine.
 Combines:
-  1. Fine-tuned domestic waste detection model (yolov8_garbage.pt: biological, cardboard, metal, paper, plastic, other)
-  2. Pretrained COCO general object detection model (yolov8n.pt: 80 classes with waste/non-waste taxonomy filtering)
+  1. Fine-tuned domestic waste detection model (yolov8_garbage: biological, cardboard, metal, paper, plastic, other)
+  2. Pretrained COCO general object detection model (yolov8n: 80 classes with waste/non-waste taxonomy filtering)
+
+Both run through ONNX Runtime (exported from the .pt weights by scripts/export_onnx.py).
+If the .onnx files are missing, the .pt weights are used through Ultralytics instead.
 
 TRI-STATE VALIDATION ARCHITECTURE:
   - 'valid': Discrete waste objects detected with high confidence by either model.
@@ -12,17 +15,18 @@ TRI-STATE VALIDATION ARCHITECTURE:
     human municipal administrators for inspection, preventing false rejection of genuine garbage reports.
 
 ACADEMIC DISCLOSURE:
-  - Genuine deep learning inference running on PyTorch CPU.
+  - Genuine deep learning inference running on CPU.
   - Zero fabricated bounding boxes or confidence scores.
 """
 import io
 import logging
+import threading
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
-from ai_engine.common.utils import calculate_bbox_coverage
+from ai_engine.common.utils import calculate_bbox_coverage, box_iou
 from ai_engine.garbage_detection.config import (
     TRAINED_YOLO_PATH,
     MODEL_SAVE_DIR,
@@ -36,6 +40,7 @@ logger = logging.getLogger(__name__)
 _waste_model = None
 _coco_model = None
 _model_status = "unloaded"
+_load_lock = threading.Lock()
 _model_name = "Dual-Pipeline (Waste-Trained + COCO Auxiliary)"
 
 # ───────────────────────────────────────────────────────────────
@@ -94,51 +99,83 @@ COCO_NON_WASTE_CLASSES = {
 FINE_TUNED_WASTE_CLASSES = {"biological", "cardboard", "metal", "paper", "plastic", "other"}
 
 
+def _open_model(stem: str):
+    """Prefer the light ONNX export; fall back to the original .pt weights."""
+    from ai_engine.garbage_detection.onnx_yolo import OnnxYolo, TorchYolo
+
+    onnx_path, pt_path = MODEL_SAVE_DIR / f"{stem}.onnx", MODEL_SAVE_DIR / f"{stem}.pt"
+    if onnx_path.exists():
+        return OnnxYolo(onnx_path)
+    if pt_path.exists():
+        return TorchYolo(pt_path)
+    return None
+
+
 def load_models() -> Tuple[Optional[object], Optional[object], str]:
-    """Load both the fine-tuned domestic waste model and the COCO auxiliary model."""
+    """Load both the fine-tuned domestic waste model and the COCO auxiliary model (once)."""
     global _waste_model, _coco_model, _model_status, _model_name
 
-    if _waste_model is not None or _coco_model is not None:
+    if _model_status != "unloaded":
         return _waste_model, _coco_model, _model_status
 
+    with _load_lock:
+        if _model_status != "unloaded":
+            return _waste_model, _coco_model, _model_status
+        try:
+            _waste_model = _open_model("yolov8_garbage")
+            _coco_model = _open_model("yolov8n")
+            if _waste_model is not None:
+                _model_name = "Dual-Pipeline (Fine-Tuned Waste YOLOv8 + COCO Auxiliary)"
+            elif _coco_model is not None:
+                _model_name = "YOLOv8n (COCO Pretrained — General Object Detection)"
+            _model_status = "ready" if (_waste_model or _coco_model) else "model files not found"
+            logger.info("Vision models: waste=%s coco=%s", bool(_waste_model), bool(_coco_model))
+        except Exception as e:
+            logger.error(f"Error loading models: {e}")
+            _model_status = f"error: {e}"
+        return _waste_model, _coco_model, _model_status
+
+
+def decode_image(image_bytes: bytes) -> np.ndarray:
+    """Decode to BGR, honouring the phone's rotation flag. Raises ValueError for non-images."""
+    img = cv2.imdecode(np.frombuffer(image_bytes, np.uint8), cv2.IMREAD_COLOR) if image_bytes else None
+    if img is None:
+        from PIL import Image, ImageOps
+        try:
+            pil = ImageOps.exif_transpose(Image.open(io.BytesIO(image_bytes))).convert("RGB")
+        except Exception as e:
+            raise ValueError("file is not a readable image") from e
+        img = cv2.cvtColor(np.array(pil), cv2.COLOR_RGB2BGR)
+    return img
+
+
+def _merge_waste_boxes(trained: List[dict], coco: List[dict]) -> List[dict]:
+    """
+    Both models often box the same object (e.g. 'paper' and 'book', or 'bottle' and 'vase').
+    Keep one box per object - the fine-tuned waste model first - so nothing is counted twice.
+    """
+    kept = list(trained)
+    for c in sorted(coco, key=lambda d: -d["confidence"]):
+        cb = [c["x1"], c["y1"], c["x2"], c["y2"]]
+        if not any(box_iou(cb, [k["x1"], k["y1"], k["x2"], k["y2"]]) > 0.5 for k in kept):
+            kept.append(c)
+    return kept
+
+
+def image_embedding(image_bytes: bytes) -> Optional[np.ndarray]:
+    """Unit-length visual fingerprint of a photo (None if it cannot be computed)."""
+    _, coco_model, _ = load_models()
+    if coco_model is None:
+        return None
     try:
-        from ultralytics import YOLO
-
-        # 1. Load fine-tuned garbage model if available
-        waste_path = None
-        for p in [TRAINED_YOLO_PATH, Path("ai_engine/trained_models/yolov8_garbage.pt"), Path("test_garbage_6cls.pt")]:
-            if p.exists():
-                waste_path = str(p)
-                break
-
-        if waste_path:
-            _waste_model = YOLO(waste_path)
-            logger.info(f"Loaded fine-tuned garbage model from {waste_path}")
-        else:
-            logger.info("Fine-tuned garbage model not found, proceeding with COCO pipeline.")
-
-        # 2. Load COCO auxiliary model
-        coco_candidates = [
-            MODEL_SAVE_DIR / "yolov8n.pt",
-            Path("yolov8n.pt"),
-            Path(__file__).resolve().parents[2] / "yolov8n.pt"
-        ]
-        coco_path = next((str(p) for p in coco_candidates if p.exists()), "yolov8n.pt")
-        _coco_model = YOLO(coco_path)
-        logger.info(f"Loaded COCO auxiliary model from {coco_path}")
-
-        _model_status = "ready"
-        if _waste_model is not None:
-            _model_name = "Dual-Pipeline (Fine-Tuned Waste YOLOv8 + COCO Auxiliary)"
-        else:
-            _model_name = "YOLOv8n (COCO Pretrained — General Object Detection)"
-
-        return _waste_model, _coco_model, _model_status
-
+        emb = coco_model.predict(decode_image(image_bytes))[1]
     except Exception as e:
-        logger.error(f"Error loading models: {e}")
-        _model_status = f"error: {e}"
-        return None, None, _model_status
+        logger.warning(f"Embedding failed: {e}")
+        return None
+    if emb is None:
+        return None
+    norm = float(np.linalg.norm(emb))
+    return emb / norm if norm > 0 else None
 
 
 def load_model():
@@ -210,14 +247,7 @@ def detect_garbage(image_bytes: bytes, filename: str = "complaint.jpg") -> Dict:
 
     # Decode image bytes
     try:
-        nparr = np.frombuffer(image_bytes, np.uint8)
-        img_bgr = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-
-        if img_bgr is None:
-            from PIL import Image
-            pil_img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
-            img_bgr = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
-
+        img_bgr = decode_image(image_bytes)
         h, w = img_bgr.shape[:2]
     except Exception as e:
         return _error_result(status, _model_name, f"Could not decode image bytes: {e}", "invalid")
@@ -255,12 +285,9 @@ def detect_garbage(image_bytes: bytes, filename: str = "complaint.jpg") -> Dict:
 
     if coco_model is not None:
         try:
-            coco_results = coco_model(img_bgr, conf=CONFIDENCE_THRESHOLD, verbose=False)[0]
-            for box in coco_results.boxes:
-                conf = round(float(box.conf[0]), 3)
-                cls_id = int(box.cls[0])
-                cname = coco_model.names.get(cls_id, f"class_{cls_id}").lower()
-                x1, y1, x2, y2 = [round(float(c), 2) for c in box.xyxy[0]]
+            for det in coco_model.predict(img_bgr, conf=CONFIDENCE_THRESHOLD)[0]:
+                conf, cname = det["confidence"], det["class_name"]
+                x1, y1, x2, y2 = det["box"]
                 coords = [x1, y1, x2, y2]
                 coco_all_classes.add(cname)
 
@@ -286,15 +313,12 @@ def detect_garbage(image_bytes: bytes, filename: str = "complaint.jpg") -> Dict:
     trained_waste_boxes = []
     if waste_model is not None:
         try:
-            waste_results = waste_model(img_bgr, conf=0.25, verbose=False)[0]
             # Use all COCO non-waste detections (people, vehicles, signs, furniture) for containment filtering
             non_waste_coords = [b["coords"] for b in coco_non_waste_boxes]
 
-            for box in waste_results.boxes:
-                conf = round(float(box.conf[0]), 3)
-                cls_id = int(box.cls[0])
-                cname = waste_model.names.get(cls_id, f"class_{cls_id}").lower()
-                x1, y1, x2, y2 = [round(float(c), 2) for c in box.xyxy[0]]
+            for det in waste_model.predict(img_bgr, conf=CONFIDENCE_THRESHOLD)[0]:
+                conf, cname = det["confidence"], det["class_name"]
+                x1, y1, x2, y2 = det["box"]
                 coords = [x1, y1, x2, y2]
 
                 # Filter out false positives contained inside non-waste objects (e.g. suit buttons, car panels, signs)
@@ -313,7 +337,7 @@ def detect_garbage(image_bytes: bytes, filename: str = "complaint.jpg") -> Dict:
             logger.warning(f"Waste model inference error: {e}")
 
     # Combine waste detections
-    final_waste_boxes = trained_waste_boxes + coco_waste_boxes
+    final_waste_boxes = _merge_waste_boxes(trained_waste_boxes, coco_waste_boxes)
     waste_classes = sorted(list(set(b["class_name"] for b in final_waste_boxes)))
     waste_confidences = [b["confidence"] for b in final_waste_boxes]
     avg_waste_conf = round(float(np.mean(waste_confidences)), 3) if waste_confidences else 0.0

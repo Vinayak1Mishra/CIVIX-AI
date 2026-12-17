@@ -33,20 +33,21 @@ def score_worker_fit(
     - Historical verification success rate: up to 20 pts
     - Priority / Severity urgency match: up to 10 pts
     """
-    w_lat = worker.get("latitude", worker.get("lat", complaint_lat))
-    w_lon = worker.get("longitude", worker.get("lon", complaint_lon))
-    dist_km = haversine_km(complaint_lat, complaint_lon, w_lat, w_lon)
-
-    # Proximity component
-    dist_score = max(0.0, 40.0 - (dist_km * 2.5))
+    w_lat, w_lon = worker.get("latitude"), worker.get("longitude")
+    if w_lat is None or w_lon is None:
+        # Location unknown (no tasks yet): neutral half marks instead of a made-up distance
+        dist_km, dist_score = None, 20.0
+    else:
+        dist_km = haversine_km(complaint_lat, complaint_lon, w_lat, w_lon)
+        dist_score = max(0.0, 40.0 - (dist_km * 2.5))
 
     # Workload capacity component
     active_tasks = worker.get("active_tasks", 0)
     capacity_score = max(0.0, (1.0 - (active_tasks / MAX_CONCURRENT_TASKS)) * 30.0)
 
     # Performance history component
-    success_rate = float(worker.get("verification_success_rate", 0.85))
-    perf_score = success_rate * 20.0
+    success_rate = worker.get("verification_success_rate")
+    perf_score = 10.0 if success_rate is None else float(success_rate) * 20.0  # neutral for new workers
 
     # Severity urgency match
     urgency_bonus = min(10.0, SEVERITY_WEIGHTS.get(complaint_severity.lower(), 2) * 2.5)
@@ -58,10 +59,10 @@ def score_worker_fit(
         "worker_id": worker.get("id"),
         "full_name": worker.get("full_name") or worker.get("name", "Worker"),
         "score": total_score,
-        "distance_km": round(dist_km, 2),
+        "distance_km": None if dist_km is None else round(dist_km, 2),
         "active_tasks": active_tasks,
         "is_available": is_available,
-        "success_rate": round(success_rate, 2),
+        "success_rate": None if success_rate is None else round(float(success_rate), 2),
         "breakdown": {
             "proximity_score": round(dist_score, 1),
             "capacity_score": round(capacity_score, 1),

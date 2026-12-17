@@ -1,36 +1,35 @@
-import React, { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { Recycle, ArrowRight, AlertCircle, CheckCircle } from 'lucide-react';
+import api, { errorText } from '../../services/api';
+import { Recycle, ArrowRight, AlertCircle } from 'lucide-react';
 
 export default function RegisterPage() {
   const { register } = useAuth();
-  const navigate = useNavigate();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState('citizen');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  const [staffCode, setStaffCode] = useState('');
+  const [staffAllowed, setStaffAllowed] = useState(false);
 
+  useEffect(() => {
+    api.get('/api/auth/options').then((res) => setStaffAllowed(res.data.staff_registration)).catch(() => {});
+  }, []);
+
+  const isStaff = role !== 'citizen';
+
+  // After a successful sign-up, GuestRoute in App.jsx opens the new user's portal
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    setSuccess('');
     setLoading(true);
     try {
-      await register({
-        full_name: fullName,
-        email,
-        password,
-        role
-      });
-      setSuccess('Account registered successfully! Redirecting to sign in...');
-      setTimeout(() => navigate('/login'), 1500);
+      await register({ full_name: fullName, email: email.trim(), password, role, staff_code: isStaff ? staffCode : undefined });
     } catch (err) {
-      setError(err.response?.data?.detail || 'Registration failed. Please check inputs.');
-    } finally {
+      setError(errorText(err));
       setLoading(false);
     }
   };
@@ -51,40 +50,38 @@ export default function RegisterPage() {
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4 sm:px-0">
         <div className="bg-white py-8 px-6 shadow-2xl rounded-3xl sm:px-10 border border-slate-100">
           {error && (
-            <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 flex items-center gap-2 text-red-700 text-xs font-medium">
+            <div role="alert" className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 flex items-center gap-2 text-red-700 text-sm font-medium">
               <AlertCircle className="h-4 w-4 shrink-0" />
               <span>{error}</span>
             </div>
           )}
 
-          {success && (
-            <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-2 text-emerald-700 text-xs font-medium">
-              <CheckCircle className="h-4 w-4 shrink-0" />
-              <span>{success}</span>
-            </div>
-          )}
-
           <form className="space-y-4" onSubmit={handleSubmit}>
             <div>
-              <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1">
+              <label htmlFor="fullName" className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1">
                 Full Name
               </label>
               <input
+                id="fullName"
                 type="text"
+                autoComplete="name"
+                minLength={2}
                 required
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent text-sm"
-                placeholder="Citizen Name"
+                placeholder="Your full name"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1">
+              <label htmlFor="email" className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1">
                 Email Address
               </label>
               <input
+                id="email"
                 type="email"
+                autoComplete="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -94,11 +91,13 @@ export default function RegisterPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1">
+              <label htmlFor="password" className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1">
                 Password (min 6 characters)
               </label>
               <input
+                id="password"
                 type="password"
+                autoComplete="new-password"
                 required
                 minLength={6}
                 value={password}
@@ -109,19 +108,41 @@ export default function RegisterPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1">
+              <label htmlFor="role" className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1">
                 Registering As
               </label>
               <select
+                id="role"
                 value={role}
                 onChange={(e) => setRole(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent text-sm bg-white"
               >
                 <option value="citizen">Citizen (Report & Track Garbage)</option>
-                <option value="worker">Municipal Sanitation Worker</option>
-                <option value="admin">Municipal Administrator</option>
+                <option value="worker" disabled={!staffAllowed}>Municipal Sanitation Worker</option>
+                <option value="admin" disabled={!staffAllowed}>Municipal Administrator</option>
               </select>
+              {!staffAllowed && (
+                <p className="mt-1.5 text-xs text-gray-600">Worker and administrator accounts are created by an administrator.</p>
+              )}
             </div>
+
+            {isStaff && (
+              <div>
+                <label htmlFor="staffCode" className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1">
+                  Staff Access Code
+                </label>
+                <input
+                  id="staffCode"
+                  type="password"
+                  required
+                  autoComplete="off"
+                  value={staffCode}
+                  onChange={(e) => setStaffCode(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent text-sm"
+                  placeholder="Given by your municipal office"
+                />
+              </div>
+            )}
 
             <button
               type="submit"

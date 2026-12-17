@@ -7,8 +7,8 @@ relative bounding-box coverage reduction, and multi-condition consistency verifi
 ACADEMIC DISCLOSURE:
   - The improvement metric represents estimated 2D bounding-box coverage reduction
     of waste-relevant detected objects, NOT physical waste mass or volume removed.
-  - Both images are analyzed with the same YOLOv8n COCO pretrained model, filtered
-    to waste-relevant classes only (bottles, cups, food, bags, furniture, etc.).
+  - Both images are analyzed with the same two YOLOv8 models (fine-tuned waste + COCO),
+    filtered to waste-relevant classes only (bottles, cups, food, bags, furniture, etc.).
   - Non-waste objects (people, cars, traffic signs) are excluded from coverage.
   - Final resolution requires mandatory administrative visual approval.
 """
@@ -69,7 +69,7 @@ def verify_cleanup_evidence(
             recommendation = (
                 "No objects detected in either photograph. The model could not identify "
                 "any waste-relevant objects in the before or after images. This may indicate "
-                "the waste type is not covered by the COCO pretrained classes. "
+                "the waste type is not one the models were trained on. "
                 "Administrative visual inspection is mandatory."
             )
         else:
@@ -106,7 +106,7 @@ def verify_cleanup_evidence(
                 f"Zero waste baseline in original photograph, but {after_count} waste "
                 f"object(s) detected in after-cleaning photo ({after_cov:.1f}% coverage). "
                 f"Cannot compute meaningful improvement. This may indicate the original "
-                f"waste was not detectable by the COCO pretrained model, or the images "
+                f"waste was not detectable by the models, or the images "
                 f"are mismatched. Administrative visual inspection is mandatory."
             )
         )
@@ -155,10 +155,10 @@ def verify_cleanup_evidence(
             before_res=before_res,
             after_res=after_res,
             recommendation=(
-                f"Cleanup rejected: detected waste coverage increased from "
+                f"Cleanup not confirmed: detected waste coverage increased from "
                 f"{before_cov:.1f}% ({before_count} objects) to {after_cov:.1f}% "
                 f"({after_count} objects). This indicates additional waste appeared or "
-                f"cleanup was insufficient. Task returned to sanitation squad."
+                f"cleanup was insufficient. Re-cleaning is recommended."
             )
         )
 
@@ -176,9 +176,9 @@ def verify_cleanup_evidence(
     elif improvement < 35.0 or after_cov > 35.0:
         status = "failed"
         recommendation = (
-            f"Cleanup rejected: substantial waste remains ({after_cov:.1f}% residual "
+            f"Cleanup not confirmed: substantial waste remains ({after_cov:.1f}% residual "
             f"coverage; only {improvement:.1f}% improvement). "
-            f"Task returned to worker for re-cleaning."
+            f"Re-cleaning is recommended."
         )
     else:
         status = "manual_review"

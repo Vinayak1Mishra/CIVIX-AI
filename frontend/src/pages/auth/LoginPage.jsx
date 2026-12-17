@@ -1,35 +1,37 @@
 import React, { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { errorText } from '../../services/api';
 import { Recycle, ArrowRight, Shield, User, Truck, AlertCircle } from 'lucide-react';
 
 export default function LoginPage() {
   const { login } = useAuth();
-  const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  // After signing in, GuestRoute in App.jsx sends the user to the right portal
+  const signIn = async (withEmail, withPassword) => {
     setError('');
     setLoading(true);
     try {
-      const user = await login(email, password);
-      if (user.role === 'admin') navigate('/admin/dashboard');
-      else if (user.role === 'worker') navigate('/worker/dashboard');
-      else navigate('/citizen/dashboard');
+      await login(withEmail, withPassword);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Invalid email or password. Please verify credentials.');
-    } finally {
+      setError(errorText(err));
       setLoading(false);
     }
   };
 
-  const setDemoCredentials = (demoEmail, demoPass) => {
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    signIn(email.trim(), password);
+  };
+
+  const demoLogin = (demoEmail, demoPass) => {
     setEmail(demoEmail);
     setPassword(demoPass);
+    signIn(demoEmail, demoPass);
   };
 
   return (
@@ -50,7 +52,7 @@ export default function LoginPage() {
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4 sm:px-0">
         <div className="bg-white py-8 px-6 shadow-2xl rounded-3xl sm:px-10 border border-slate-100">
           {error && (
-            <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 flex items-center gap-2 text-red-700 text-xs font-medium">
+            <div role="alert" className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 flex items-center gap-2 text-red-700 text-sm font-medium">
               <AlertCircle className="h-4 w-4 shrink-0" />
               <span>{error}</span>
             </div>
@@ -58,11 +60,13 @@ export default function LoginPage() {
 
           <form className="space-y-4" onSubmit={handleSubmit}>
             <div>
-              <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1">
+              <label htmlFor="email" className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1">
                 Email Address
               </label>
               <input
+                id="email"
                 type="email"
+                autoComplete="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -72,11 +76,13 @@ export default function LoginPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1">
+              <label htmlFor="password" className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1">
                 Password
               </label>
               <input
+                id="password"
                 type="password"
+                autoComplete="current-password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -101,13 +107,14 @@ export default function LoginPage() {
 
           {/* Quick Demo Login Credentials Bar */}
           <div className="mt-6 pt-6 border-t border-gray-100">
-            <p className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2.5 text-center">
+            <p className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2.5 text-center">
               Quick 1-Click Demo Login
             </p>
             <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
-                onClick={() => setDemoCredentials('citizen1@civix.demo', 'Citizen@123')}
+                disabled={loading}
+                onClick={() => demoLogin('citizen1@civix.demo', 'Citizen@123')}
                 className="p-2 rounded-xl bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-slate-700 text-[11px] font-semibold flex flex-col items-center gap-1 transition-all"
               >
                 <User className="h-4 w-4 text-emerald-600" />
@@ -116,7 +123,8 @@ export default function LoginPage() {
 
               <button
                 type="button"
-                onClick={() => setDemoCredentials('admin@civix.demo', 'Admin@123')}
+                disabled={loading}
+                onClick={() => demoLogin('admin@civix.demo', 'Admin@123')}
                 className="p-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 hover:border-slate-400 text-slate-700 text-[11px] font-semibold flex flex-col items-center gap-1 transition-all"
               >
                 <Shield className="h-4 w-4 text-slate-900" />
@@ -125,7 +133,8 @@ export default function LoginPage() {
 
               <button
                 type="button"
-                onClick={() => setDemoCredentials('worker1@civix.demo', 'Worker@123')}
+                disabled={loading}
+                onClick={() => demoLogin('worker1@civix.demo', 'Worker@123')}
                 className="p-2 rounded-xl bg-slate-50 hover:bg-amber-50 border border-slate-200 hover:border-amber-300 text-slate-700 text-[11px] font-semibold flex flex-col items-center gap-1 transition-all"
               >
                 <Truck className="h-4 w-4 text-amber-600" />
@@ -138,7 +147,7 @@ export default function LoginPage() {
             <p className="text-xs text-gray-500">
               Don't have an account?{' '}
               <Link to="/register" className="font-bold text-emerald-600 hover:text-emerald-700">
-                Register as Citizen
+                Create one
               </Link>
             </p>
           </div>

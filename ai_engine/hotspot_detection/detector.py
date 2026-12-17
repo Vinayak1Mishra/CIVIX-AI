@@ -2,7 +2,7 @@
 Recurring Garbage Hotspot Detection using DBSCAN Geographical Clustering.
 Groups repeated complaint coordinates to identify chronic illegal dumping zones.
 """
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List
 import numpy as np
 
@@ -28,7 +28,7 @@ def detect_hotspots(
         return []
 
     # Filter to time window
-    cutoff = datetime.now() - timedelta(days=time_window_days)
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=time_window_days)
     valid_records = []
     for c in complaints:
         ts = c.get("created_at")

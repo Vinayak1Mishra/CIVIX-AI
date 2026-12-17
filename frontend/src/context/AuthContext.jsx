@@ -1,50 +1,52 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import api from '../services/api';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import api, { TOKEN_KEY } from '../services/api';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [offline, setOffline] = useState(false);
 
-  useEffect(() => {
-    const token = localStorage.getItem('civix_token');
-    if (token) {
-      api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
-      api.get('/api/auth/me')
-        .then(res => setUser(res.data))
-        .catch(() => {
-          localStorage.removeItem('civix_token');
-          delete api.defaults.headers.common['Authorization'];
-        })
-        .finally(() => setLoading(false));
-    } else {
+  const loadUser = useCallback(async () => {
+    setOffline(false);
+    if (!localStorage.getItem(TOKEN_KEY)) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    try {
+      setUser((await api.get('/api/auth/me')).data);
+    } catch (err) {
+      // Only a refused token signs the user out; a server that is down does not
+      if (err.response?.status !== 401) setOffline(true);
+    } finally {
       setLoading(false);
     }
   }, []);
 
-  const login = async (email, password) => {
-    const res = await api.post('/api/auth/login', { email, password });
-    const { access_token, user: userData } = res.data;
-    localStorage.setItem('civix_token', access_token);
-    api.defaults.headers.common['Authorization'] = `Bearer ${access_token}`;
+  useEffect(() => {
+    loadUser();
+    const signedOut = () => setUser(null);
+    window.addEventListener('civix:signed-out', signedOut);
+    return () => window.removeEventListener('civix:signed-out', signedOut);
+  }, [loadUser]);
+
+  const startSession = ({ access_token, user: userData }) => {
+    localStorage.setItem(TOKEN_KEY, access_token);
     setUser(userData);
     return userData;
   };
 
+  const login = async (email, password) => startSession((await api.post('/api/auth/login', { email, password })).data);
+  const register = async (data) => startSession((await api.post('/api/auth/register', data)).data);
   const logout = () => {
-    localStorage.removeItem('civix_token');
-    delete api.defaults.headers.common['Authorization'];
+    localStorage.removeItem(TOKEN_KEY);
     setUser(null);
   };
 
-  const register = async (data) => {
-    const res = await api.post('/api/auth/register', data);
-    return res.data;
-  };
-
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, register }}>
+    <AuthContext.Provider value={{ user, loading, offline, retry: loadUser, login, logout, register }}>
       {children}
     </AuthContext.Provider>
   );

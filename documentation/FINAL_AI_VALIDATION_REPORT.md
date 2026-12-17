@@ -1,5 +1,7 @@
 # CIVIX AI — Final AI Validation and Accuracy Improvement Report
 
+> This report describes version 1 and is kept for reference. For the current state see the [README](../README.md) and run `python -m pytest`.
+
 **Project Title:** CIVIX AI – AI-Powered Smart Garbage Complaint, Predictive Monitoring and Intelligent Municipal Resolution System  
 **Academic Context:** 7th Semester B.Tech IoT Skill-Based Mini Project (SBMP)  
 **Evaluation Scope:** Final Technical AI Accuracy Audit, Dual-Pipeline Architecture, Non-Waste Containment Filtering, False Rejection Prevention, and End-to-End Regression  

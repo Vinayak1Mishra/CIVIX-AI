@@ -19,28 +19,40 @@ CIVIX AI is a full-stack smart city municipal waste management platform that ena
 
 ## Key Features
 
-- 🔍 **AI Garbage Detection** — YOLOv8 object detection with waste classification
-- 📸 **Before/After Verification** — AI compares cleanup evidence photographs
-- 🗺️ **GIS Mapping** — Interactive Leaflet maps with color-coded complaint markers and heatmaps
-- 🔁 **Duplicate Detection** — Image embeddings + geographic + temporal proximity analysis
-- 📊 **Predictive Forecasting** — XGBoost 7-day complaint volume prediction
-- 🎯 **Hotspot Detection** — DBSCAN geographic clustering of recurring dumping zones
-- ⚡ **Anomaly Detection** — Statistical z-score spike monitoring
-- 🚛 **Route Optimization** — Google OR-Tools VRP solver for cleaning routes
-- 🤖 **AI Chatbot** — Intent-based civic assistant with complaint status lookup
-- 🔔 **Real-time Notifications** — WebSocket-based instant updates
-- 👥 **Role-Based Access** — Citizen, Admin, and Worker portals with JWT auth
+**Citizens**
+- Report garbage with a photo and a map pin; the AI checks the photo before it is sent
+- Follow each complaint: progress, deadline, timeline, before/after photos with the AI's boxes drawn on them
+- Rate the cleaning, or reopen a complaint with a reason and a new photo
+- Ask the civic assistant ("track my complaints", "what does verification pending mean")
+
+**Administrators**
+- Complaint queue with server-side search, filters, sorting, pages and CSV export
+- Worker recommendations based on real distance, open tasks and past approvals
+- Approve a cleaning or send it back for re-cleaning, with the AI comparison next to it
+- Possible duplicate reports, matched by photo, distance and time
+- Map with pins, DBSCAN hotspots and a heatmap; surge alerts per ward
+- Route planning that also assigns the stops and appears in the worker's portal
+- Analytics: on-time rate, average time, ratings, wards, categories and a 7-day forecast
+- Create and deactivate staff accounts
+
+**Workers**
+- Tasks with deadlines and the administrator's instructions
+- The planned route, opened in Google Maps with one tap
+- Instant AI feedback on the cleaning photo
+
+**Everyone:** live notifications over WebSockets, and a layout that works on phones.
 
 ---
 
 ## Complaint Lifecycle
 
 ```text
-Registered → Pending Review → Assigned → In Progress → Verification Pending → Resolved
-                 ↓                                              ↓
-              Rejected                                    [Failed] → Re-clean
-                                                         Resolved → Reopened
+Registered → Approved → Assigned → In Progress → Verification Pending → Resolved
+     ↓                                  ↑                  ↓                ↓
+  Rejected                              └──── Re-clean ────┘             Reopened → Assigned again
 ```
+
+The server refuses any other jump, for example resolving a complaint that nobody has cleaned.
 
 **Map Marker Colors:**
 
@@ -59,13 +71,12 @@ Registered → Pending Review → Assigned → In Progress → Verification Pend
 
 | Technology | Purpose |
 |---|---|
-| Python 3.13 | Core language |
+| Python 3.11 to 3.13 | Core language |
 | FastAPI | REST API framework |
 | SQLAlchemy 2.0 | ORM |
 | SQLite (WAL) / PostgreSQL | Database |
 | JWT (python-jose) | Authentication |
 | Pydantic v2 | Data validation |
-| Alembic | Database migrations |
 | WebSockets | Real-time notifications |
 
 ### Frontend
@@ -73,9 +84,9 @@ Registered → Pending Review → Assigned → In Progress → Verification Pend
 | Technology | Purpose |
 |---|---|
 | React 18 | UI framework |
-| Vite 5 | Build tool |
+| Vite 7 | Build tool |
 | Tailwind CSS | Styling |
-| React Router v6 | Navigation |
+| React Router v7 | Navigation |
 | Axios | HTTP client |
 | Leaflet / React-Leaflet | Interactive maps |
 | Recharts | Data visualization |
@@ -85,13 +96,12 @@ Registered → Pending Review → Assigned → In Progress → Verification Pend
 
 | Technology | Purpose |
 |---|---|
-| Ultralytics YOLOv8 | Garbage detection |
-| MobileNetV3 (torchvision) | Image embeddings & classification |
-| XGBoost | Time-series forecasting |
+| YOLOv8 (fine-tuned, 6 waste types) + YOLOv8n (COCO) | Garbage detection and cleanup comparison |
+| YOLOv8n backbone features | Matching duplicate photos |
+| XGBoost | 7-day complaint forecast |
+| ONNX Runtime | Runs all of the above without PyTorch |
 | scikit-learn DBSCAN | Hotspot clustering |
-| OpenCV | Image processing |
 | Google OR-Tools | Route optimization |
-| NumPy, Pandas | Data processing |
 
 ---
 
@@ -99,94 +109,40 @@ Registered → Pending Review → Assigned → In Progress → Verification Pend
 
 ```text
 CIVIX-AI/
-├── backend/
-│   ├── app/
-│   │   ├── authentication/     # JWT auth & RBAC
-│   │   ├── database/           # SQLAlchemy connection
-│   │   ├── models/             # 21 database models
-│   │   ├── routes/             # 10 API routers
-│   │   ├── schemas/             # Pydantic schemas
-│   │   ├── services/            # Business logic services
-│   │   └── websocket/          # WebSocket manager
-│   ├── main.py
-│   └── requirements.txt
-├── frontend/
-│   ├── src/
-│   │   ├── pages/              # 19+ page components
-│   │   ├── components/         # Reusable UI components
-│   │   ├── services/           # API service layer
-│   │   └── context/            # Auth context
-│   └── package.json
-├── ai_engine/
-│   ├── garbage_detection/      # YOLOv8 pipeline
-│   ├── waste_classification/   # MobileNetV3
-│   ├── duplicate_detection/    # Cosine similarity
-│   ├── cleanup_verification/   # Before/after comparison
-│   ├── hotspot_detection/      # DBSCAN clustering
-│   ├── forecasting/            # XGBoost pipeline
-│   └── anomaly_detection/      # Z-score monitoring
-├── optimization/
-│   ├── route_optimizer.py      # OR-Tools VRP
-│   └── worker_assignment.py    # Multi-factor scoring
-├── chatbot/
-│   └── assistant.py            # Intent-based chatbot
-├── scripts/
-│   ├── seed_database.py        # Demo data seeding
-│   └── generate_synthetic_data.py
+├── backend/app/            # FastAPI: routes, services, models, login, WebSocket, sample data
+├── frontend/src/           # React: pages per role, shared components
+├── ai_engine/              # Detection, cleanup check, duplicates, hotspots, surges, forecast
+│   └── trained_models/     # yolov8_garbage.onnx, yolov8n.onnx
+├── optimization/           # Route optimizer, worker scoring
+├── chatbot/                # Civic assistant
 ├── datasets/
-│   └── synthetic_data/         # 6,200 historical records
-├── tests/
-│   └── backend/                # 14 acceptance tests
-├── documentation/              # Project documentation
-├── docker-compose.yml
-├── .env.example
-└── README.md
+│   ├── synthetic_data/     # 6,200 simulated records used by the forecast
+│   └── sample_evidence/    # Before/after photos for trying the app
+├── scripts/                # Seeding, training, ONNX export
+├── tests/backend/          # Automated tests
+├── Dockerfile, render.yaml # One-service deployment
+└── docker-compose.yml      # Local Postgres setup
 ```
 
 ---
 
 ## Quick Start
 
-### Prerequisites
+You need **Python 3.11 to 3.13** and **Node.js 20.19 or newer**. Use two terminals.
 
-- Python 3.11+ (recommended: Miniforge/Conda)
-- Node.js 18+ and npm
-- Git
-
-### 1. Clone & Setup Environment
-
-```bash
-git clone https://github.com/Vinayak1Mishra/CIVIX-AI.git
-cd CIVIX-AI
-cp .env.example .env
-```
-
-### 2. Install Backend Dependencies
+**Terminal 1: backend**
 
 ```bash
 cd backend
+python -m venv venv
+venv\Scripts\activate          # Windows   (Mac/Linux: source venv/bin/activate)
 pip install -r requirements.txt
-cd ..
-```
-
-### 3. Seed the Database
-
-```bash
-python scripts/seed_database.py
-```
-
-This creates the SQLite database with demo data: 3 citizens, 4 workers, 1 admin, 50 complaints, hotspots, anomaly alerts, and SLA records.
-
-### 4. Start Backend Server
-
-```bash
-cd backend
 uvicorn app.main:app --reload --port 8000
 ```
 
-API docs: http://localhost:8000/docs (Swagger UI)
+On the first start an empty database is filled with sample data. This takes about 10 seconds.
 
-### 5. Install & Start Frontend
+**Terminal 2: frontend**
 
 ```bash
 cd frontend
@@ -194,7 +150,7 @@ npm install
 npm run dev
 ```
 
-Frontend: http://localhost:5173
+Open **http://localhost:5173**. No `.env` file is needed for local use.
 
 ### Demo Credentials
 
@@ -205,7 +161,7 @@ Frontend: http://localhost:5173
 | Worker | worker1@civix.demo | Worker@123 |
 
 > [!TIP]
-> The login page also provides **1-click demo login buttons** for quick access to each role's portal.
+> The login page has **1-click demo login buttons**. To try the full flow, use the photos in `datasets/sample_evidence`: report `can_before.jpg` as the citizen, assign it as the admin, then submit `can_after.jpg` as the worker. (The "after" photos are the same pictures with the garbage edited out.)
 
 ---
 
@@ -217,17 +173,34 @@ Frontend: http://localhost:5173
 
 ---
 
+## Deploy (Render, free plan)
+
+The `Dockerfile` builds the website, API, live notifications and AI as **one service**.
+
+1. Push this project to GitHub.
+2. On [render.com](https://render.com) choose **New > Blueprint** and select the repository. `render.yaml` fills in the settings.
+3. `DATABASE_URL`: leave empty for a demo that resets itself, or paste a Postgres address (for example from neon.tech) to keep data. With Postgres, photos are stored in the database too, so nothing is lost on restart.
+4. Press **Apply** and open the address Render gives you.
+
+On the free plan the app sleeps after 15 minutes without visitors. The next visit has to wait while it starts, and photo checks are slower than on a laptop.
+
+Vercel is not suitable for the backend: the AI packages are larger than its function limit and it cannot hold WebSocket connections.
+
+### Docker Compose (local, with Postgres)
+
+```bash
+docker compose up --build      # website: http://localhost:3000
+```
+
+---
+
 ## AI Model Training (Optional)
 
 ```bash
-# Generate synthetic historical data
-python scripts/generate_synthetic_data.py
-
-# Train XGBoost forecasting model
-python scripts/train_models.py
-
-# Evaluate trained models
-python scripts/evaluate_models.py
+pip install -r backend/requirements-ml.txt
+python scripts/generate_synthetic_data.py   # new simulated history
+python scripts/train_models.py              # train the XGBoost forecast
+python scripts/export_onnx.py               # convert the models for the app
 ```
 
 ---
@@ -235,10 +208,19 @@ python scripts/evaluate_models.py
 ## Running Tests
 
 ```bash
-python tests/backend/test_all_scenarios.py
+pip install -r backend/requirements-dev.txt
+python -m pytest
 ```
 
-All 14 functional acceptance tests should pass.
+39 automated tests cover the whole workflow with real photos. They use a temporary database.
+
+---
+
+## Good to Know
+
+- The forecast learned from **simulated** records, so it demonstrates the method; it does not predict the real city.
+- The improvement score compares how much of each photo is covered by detected garbage. It does not measure weight or volume, and an administrator always makes the final decision.
+- Route distances are straight lines between stops.
 
 ---
 
@@ -250,30 +232,26 @@ All 14 functional acceptance tests should pass.
 | [Database Design](documentation/database_design.md) | Schema, ER diagrams, and model relationships |
 | [API Reference](documentation/api_documentation.md) | Complete REST API endpoint documentation |
 | [AI/ML Models](documentation/model_documentation.md) | Model architectures, training, and evaluation |
-| [Testing Report](documentation/testing_report.md) | Test strategy, results, and coverage |
+| [Testing Report](documentation/testing_report.md) | Version 1 test report (kept for reference) |
 | [User Guide](documentation/user_guide.md) | End-user walkthrough for all roles |
-
----
-
-## Docker Deployment
-
-```bash
-docker-compose up --build
-```
 
 ---
 
 ## Environment Variables
 
-See [.env.example](.env.example) for all configurable variables:
+All are optional for local use. See [.env.example](.env.example).
 
 | Variable | Description |
 |---|---|
-| `DATABASE_URL` | Database connection string |
-| `SECRET_KEY` | JWT signing key |
-| `AI_MODE` | `"demo"` or `"production"` |
-| `UPLOAD_DIR` | Image storage path |
-| `CORS_ORIGINS` | Allowed frontend origins |
+| `DATABASE_URL` | Empty = local SQLite file; or a Postgres address |
+| `SECRET_KEY` | Signs login tokens. **Set this before going live** |
+| `STAFF_ACCESS_CODE` | Lets workers and admins register with a code. Empty = only admins create staff |
+| `SEED_DEMO_DATA` | `true` fills an empty database with sample data and demo logins |
+| `ENVIRONMENT` | `production` turns on stricter defaults |
+| `UPLOAD_DIR` | Photo folder (SQLite setup only) |
+| `CITY_UTC_OFFSET_MINUTES` | Time zone for daily charts, default 330 (India) |
+
+For a real municipality, set `SEED_DEMO_DATA=false` so that no demo accounts exist.
 
 ---
 

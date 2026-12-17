@@ -39,7 +39,7 @@ def main():
     # 3. Computer Vision Check
     print("\n[Step 3/3] Inspecting Computer Vision & Detection pipelines...")
     from ai_engine.garbage_detection.inference import load_model, detect_garbage
-    _, status = load_model()
+    _, status, _ = load_model()
     print(f"  -> YOLO Model Engine Status: {status}")
 
     from ai_engine.waste_classification.inference import classify_waste

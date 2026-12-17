@@ -4,94 +4,81 @@ from sqlalchemy.orm import Session
 from typing import List
 
 from app.database.connection import get_db
-from app.models.models import User, Route, RouteStop, Assignment, Complaint
+from app.models.models import User, Route, RouteStop, utcnow
 from app.authentication.auth import require_role
+from app.routes.admin import assign_worker
+from app.services.complaint_service import find_complaint
+from app.services.notification_service import create_notification
+from app.services.worker_metrics_service import last_known_location
+from optimization.route_optimizer import optimize_route as do_optimize
 
 router = APIRouter()
+MAX_STOPS = 25
 
 
 @router.post("/optimize")
 def optimize_route(
     worker_id: str = Body(..., embed=True),
     complaint_ids: List[str] = Body(..., embed=True),
+    assign: bool = Body(False, embed=True),
     db: Session = Depends(get_db),
     current_user=Depends(require_role("admin"))
 ):
-    worker = db.query(User).filter(User.id == worker_id, User.role == "worker").first()
+    worker = db.query(User).filter(User.id == worker_id, User.role == "worker", User.is_active.is_(True)).first()
     if not worker:
         raise HTTPException(404, "Worker not found")
 
-    complaints = []
-    for cid in complaint_ids:
-        c = db.query(Complaint).filter(
-            (Complaint.id == cid) | (Complaint.complaint_id == cid)
-        ).first()
-        if c and c.latitude and c.longitude:
-            complaints.append({
-                "id": str(c.id),
-                "complaint_id": c.complaint_id,
-                "lat": c.latitude,
-                "lon": c.longitude,
-                "priority": c.severity.value if hasattr(c.severity, "value") else (str(c.severity) if c.severity else "medium")
-            })
+    rows, seen = [], set()
+    for cid in complaint_ids[:MAX_STOPS + 1]:
+        c = find_complaint(db, cid)
+        if c.id not in seen:
+            seen.add(c.id)
+            rows.append(c)
+    if not rows:
+        raise HTTPException(400, "Choose at least one complaint.")
+    if len(rows) > MAX_STOPS:
+        raise HTTPException(400, f"Choose at most {MAX_STOPS} stops for one route.")
+    closed = [c.complaint_id for c in rows if c.status in ("resolved", "rejected", "verification_pending")]
+    if closed:
+        raise HTTPException(409, f"These complaints no longer need cleaning: {', '.join(closed)}.")
 
-    if not complaints:
-        raise HTTPException(400, "No valid complaint locations found")
+    start = last_known_location(db, worker.id)
+    result = do_optimize({"lat": start["lat"], "lon": start["lon"]} if start else None, [{
+        "id": str(c.id), "complaint_id": c.complaint_id, "lat": c.latitude, "lon": c.longitude,
+        "priority": c.severity or "medium", "address": c.address} for c in rows])
+    if start:
+        result["start_from"] = start["complaint_id"]
 
-    # Worker starting location (default to first complaint if unknown)
-    worker_loc = {"lat": complaints[0]["lat"], "lon": complaints[0]["lon"]}
-
-    try:
-        import sys
-        from pathlib import Path
-        root_dir = str(Path(__file__).resolve().parents[3])
-        if root_dir not in sys.path:
-            sys.path.insert(0, root_dir)
-        from optimization.route_optimizer import optimize_route as do_optimize
-        result = do_optimize(worker_loc, complaints)
-    except Exception as e:
-        # Fallback: simple nearest-neighbor
-        result = {
-            "route": [{"stop_order": i+1, "complaint_id": c["complaint_id"],
-                       "lat": c["lat"], "lon": c["lon"]} for i, c in enumerate(complaints)],
-            "total_distance_km": 5.0,
-            "estimated_minutes": len(complaints) * 25,
-            "num_stops": len(complaints),
-            "efficiency_score": 70.0,
-            "method": "fallback"
-        }
-
-    # Save route to DB
     route = Route(
-        id=str(uuid.uuid4()),
-        worker_id=worker_id,
-        created_by=str(current_user.id),
-        total_distance_km=result.get("total_distance_km", 0),
-        estimated_minutes=result.get("estimated_minutes", 0),
-        num_stops=result.get("num_stops", 0),
-        efficiency_score=result.get("efficiency_score", 0),
-        status="planned",
-        route_data=result,
+        id=str(uuid.uuid4()), worker_id=worker_id, created_by=str(current_user.id), created_at=utcnow(),
+        total_distance_km=result["total_distance_km"], estimated_minutes=result["estimated_minutes"],
+        num_stops=result["num_stops"], efficiency_score=result["efficiency_score"],
+        status="planned", route_data=result,
     )
     db.add(route)
     db.flush()
+    by_code = {c.complaint_id: c for c in rows}
+    for stop in result["route"]:
+        db.add(RouteStop(id=str(uuid.uuid4()), route_id=route.id, complaint_id=by_code[stop["complaint_id"]].id,
+                         stop_order=stop["stop_order"], latitude=stop["lat"], longitude=stop["lon"],
+                         status="pending"))
 
-    for stop in result.get("route", []):
-        c = db.query(Complaint).filter(Complaint.complaint_id == stop.get("complaint_id")).first()
-        rs = RouteStop(
-            id=str(uuid.uuid4()),
-            route_id=route.id,
-            complaint_id=c.id if c else None,
-            stop_order=stop["stop_order"],
-            latitude=stop["lat"],
-            longitude=stop["lon"],
-            status="pending"
-        )
-        db.add(rs)
-
+    assigned = []
+    if assign:
+        for c in rows:
+            mine = c.assignment and c.assignment.worker_id == worker.id
+            if c.status == "in_progress" or (mine and c.status == "assigned"):
+                continue  # already being cleaned, or already this worker's
+            assign_worker(complaint_id=c.id, worker_id=worker.id, notes="Part of a planned route", db=db,
+                          current_user=current_user)
+            assigned.append(c.complaint_id)
+    create_notification(db, worker.id, "New Route Planned",
+                        f"A route with {result['num_stops']} stops ({result['total_distance_km']} km) is ready for you.",
+                        "route_planned")
     db.commit()
     return {
         "route_id": str(route.id),
+        "assigned": assigned,
         **result
     }
 

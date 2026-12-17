@@ -1,0 +1,14 @@
+.git
+.env
+**/.env
+**/node_modules
+**/dist
+**/__pycache__
+**/*.pt
+**/*.db*
+**/*.joblib
+backend/storage
+storage
+documentation
+tests
+*.jpg

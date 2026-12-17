@@ -1,0 +1,9 @@
+# Only for re-training the models and for scripts/export_onnx.py
+-r requirements.txt
+pandas==2.3.0
+joblib==1.5.1
+xgboost==3.0.2
+ultralytics==8.3.160
+onnx==1.18.0
+onnxmltools==1.14.0
+skl2onnx==1.19.1

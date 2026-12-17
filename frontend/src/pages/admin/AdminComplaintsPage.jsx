@@ -1,578 +1,523 @@
-import React, { useState, useEffect } from 'react';
-import api from '../../services/api';
+import React, { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import api, { errorText } from '../../services/api';
+import { useUI } from '../../context/UIContext';
+import { useLoad } from '../../lib/useLoad';
+import { formatDate, percent, points } from '../../lib/format';
+import { CATEGORIES, SEVERITIES, STATUSES } from '../../lib/options';
 import { StatusBadge, SeverityBadge } from '../../components/ComplaintStatusBadge';
-import LoadingSpinner from '../../components/LoadingSpinner';
+import Deadline from '../../components/Deadline';
 import EmptyState from '../../components/EmptyState';
+import EvidencePhoto from '../../components/EvidencePhoto';
+import LoadError from '../../components/LoadError';
+import LoadingSpinner from '../../components/LoadingSpinner';
+import Modal from '../../components/Modal';
+import Timeline from '../../components/Timeline';
 import {
-  ClipboardList,
   Search,
-  Filter,
   UserCheck,
   CheckCircle,
   XCircle,
-  Clock,
+  Copy,
+  Download,
   Sparkles,
   MapPin,
-  Calendar,
   Eye,
   Check,
+  ChevronLeft,
+  ChevronRight,
+  RefreshCcw,
+  RotateCcw,
+  Star,
   Truck
 } from 'lucide-react';
 
-export default function AdminComplaintsPage() {
-  const [complaints, setComplaints] = useState([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('');
-  const [search, setSearch] = useState('');
+const PAGE = 20;
+const SELECT = 'px-3 py-2 rounded-xl border border-gray-300 text-xs bg-white font-medium text-gray-800';
+const BTN = 'px-2.5 py-1.5 rounded-lg text-xs font-bold transition-colors inline-flex items-center gap-1 whitespace-nowrap';
 
-  // Assign Worker Modal State
-  const [assignModalOpen, setAssignModalOpen] = useState(false);
-  const [selectedComplaint, setSelectedComplaint] = useState(null);
-  const [recommendedWorkers, setRecommendedWorkers] = useState([]);
-  const [assigningWorkerId, setAssigningWorkerId] = useState('');
-  const [assignNotes, setAssignNotes] = useState('');
-  const [loadingRecommendations, setLoadingRecommendations] = useState(false);
+/** The buttons that make sense for a complaint's current status. */
+function Actions({ c, on, full = false }) {
+  const can = (...list) => list.includes(c.status);
+  return (
+    <>
+      {!full && (
+        <button onClick={() => on('inspect', c)} className={`${BTN} bg-slate-100 hover:bg-slate-200 text-slate-800`}>
+          <Eye className="h-3.5 w-3.5" /> Inspect
+        </button>
+      )}
+      {can('verification_pending') && (
+        <>
+          <button onClick={() => on('approveClean', c)} className={`${BTN} bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm`}>
+            <Check className="h-3.5 w-3.5" /> Approve
+          </button>
+          <button onClick={() => on('sendBack', c)} className={`${BTN} bg-amber-100 hover:bg-amber-200 text-amber-950`}>
+            <RotateCcw className="h-3.5 w-3.5" /> Re-clean
+          </button>
+        </>
+      )}
+      {can('registered') && (
+        <button onClick={() => on('approve', c)} aria-label="Approve complaint" title="Approve complaint" className={`${BTN} bg-emerald-50 hover:bg-emerald-100 text-emerald-800`}>
+          <CheckCircle className="h-3.5 w-3.5" /> {full && 'Approve'}
+        </button>
+      )}
+      {can('registered', 'pending_review', 'assigned', 'reopened') && (
+        <button onClick={() => on('assign', c)} className={`${BTN} bg-slate-900 hover:bg-slate-700 text-white`}>
+          <UserCheck className="h-3.5 w-3.5" /> {can('assigned') ? 'Reassign' : 'Assign'}
+        </button>
+      )}
+      {can('registered', 'pending_review', 'reopened') && (
+        <button onClick={() => on('reject', c)} aria-label="Reject complaint" title="Reject complaint" className={`${BTN} bg-red-50 hover:bg-red-100 text-red-800`}>
+          <XCircle className="h-3.5 w-3.5" /> {full && 'Reject'}
+        </button>
+      )}
+      {can('resolved', 'rejected') && full && (
+        <button onClick={() => on('reopen', c)} className={`${BTN} bg-slate-100 hover:bg-slate-200 text-slate-800`}>
+          <RefreshCcw className="h-3.5 w-3.5" /> Reopen
+        </button>
+      )}
+    </>
+  );
+}
 
-  // Inspection Modal State
-  const [inspectModalOpen, setInspectModalOpen] = useState(false);
-  const [inspectedComplaint, setInspectedComplaint] = useState(null);
-
-  const fetchComplaints = async () => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams();
-      params.append('limit', '50');
-      if (statusFilter) params.append('status', statusFilter);
-      if (categoryFilter) params.append('category', categoryFilter);
-
-      const res = await api.get(`/api/admin/complaints?${params.toString()}`);
-      setComplaints(res.data.items || []);
-      setTotal(res.data.total || 0);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  };
+function AssignDialog({ complaint, onClose, onDone }) {
+  const [workers, setWorkers] = useState(null);
+  const [chosen, setChosen] = useState('');
+  const [notes, setNotes] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    fetchComplaints();
-  }, [statusFilter, categoryFilter]);
+    api.get(`/api/admin/recommend-workers?complaint_id=${complaint.id}`)
+      .then(({ data }) => {
+        setWorkers(data);
+        setChosen((data.find((w) => !w.is_current) || data[0])?.worker_id || '');
+      })
+      .catch((err) => { setWorkers([]); setError(errorText(err)); });
+  }, [complaint.id]);
 
-  const openAssignModal = async (complaint) => {
-    setSelectedComplaint(complaint);
-    setAssignModalOpen(true);
-    setLoadingRecommendations(true);
-    try {
-      const res = await api.get(`/api/admin/recommend-workers?complaint_id=${complaint.id}`);
-      setRecommendedWorkers(res.data || []);
-      if (res.data && res.data.length > 0) {
-        setAssigningWorkerId(res.data[0].id || res.data[0].worker_id);
-      }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoadingRecommendations(false);
-    }
-  };
-
-  const handleAssignSubmit = async (e) => {
+  const submit = async (e) => {
     e.preventDefault();
-    if (!selectedComplaint || !assigningWorkerId) return;
-
+    setSaving(true);
+    setError('');
     try {
-      await api.post('/api/admin/assign', {
-        complaint_id: selectedComplaint.id,
-        worker_id: assigningWorkerId,
-        notes: assignNotes
-      });
-      setAssignModalOpen(false);
-      setSelectedComplaint(null);
-      setAssignNotes('');
-      fetchComplaints();
+      await api.post('/api/admin/assign', { complaint_id: complaint.id, worker_id: chosen, notes });
+      onDone(workers.find((w) => w.worker_id === chosen)?.full_name);
     } catch (err) {
-      alert('Assignment failed: ' + (err.response?.data?.detail || err.message));
+      setError(errorText(err));
+      setSaving(false);
     }
   };
-
-  const handleApproveResolution = async (complaintId) => {
-    if (!window.confirm('Approve cleanup verification? This will resolve the complaint and turn the map marker GREEN.')) return;
-    try {
-      await api.post('/api/admin/approve-resolution', {
-        complaint_id: complaintId,
-        notes: 'Administrative approval after verification check'
-      });
-      fetchComplaints();
-    } catch (err) {
-      alert('Approval failed: ' + (err.response?.data?.detail || err.message));
-    }
-  };
-
-  const handleReviewAction = async (complaintId, action) => {
-    const notes = prompt(`Enter notes for ${action}:`, action === 'approve' ? 'Valid garbage' : 'Invalid report');
-    if (notes === null) return;
-
-    try {
-      await api.post(`/api/admin/complaints/${complaintId}/review`, { action, notes });
-      fetchComplaints();
-    } catch (err) {
-      alert('Review failed: ' + (err.response?.data?.detail || err.message));
-    }
-  };
-
-  const filtered = complaints.filter(c => {
-    return c.complaint_id.toLowerCase().includes(search.toLowerCase()) ||
-      c.title.toLowerCase().includes(search.toLowerCase()) ||
-      (c.address && c.address.toLowerCase().includes(search.toLowerCase()));
-  });
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <Modal title={`Assign a worker to ${complaint.complaint_id}`} onClose={onClose}>
+      <p className="text-sm text-gray-600">Ranked by distance from their last site, open tasks, and how often their cleaning was approved first time.</p>
+      {error && <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">{error}</p>}
+      {!workers ? <LoadingSpinner className="py-8" /> : workers.length === 0 ? (
+        <EmptyState title="No active workers" description="Add a worker on the Workers page first." />
+      ) : (
+        <form onSubmit={submit} className="space-y-4">
+          <div className="space-y-2 max-h-72 overflow-y-auto p-0.5" role="radiogroup" aria-label="Worker">
+            {workers.map((w, i) => (
+              <label
+                key={w.worker_id}
+                className={`p-3 rounded-2xl border cursor-pointer transition-colors flex items-center justify-between gap-3 focus-within:ring-2 focus-within:ring-emerald-500 ${chosen === w.worker_id ? 'border-emerald-600 bg-emerald-50/60' : 'border-gray-200 hover:border-gray-400'}`}
+              >
+                <input type="radio" name="worker" className="sr-only" checked={chosen === w.worker_id} onChange={() => setChosen(w.worker_id)} />
+                <span className="min-w-0">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-gray-900 text-sm">{w.full_name}</span>
+                    {i === 0 && <span className="text-[11px] bg-emerald-700 text-white font-bold px-2 py-0.5 rounded-full">Best match</span>}
+                    {w.is_current && <span className="text-[11px] bg-slate-200 text-slate-800 font-bold px-2 py-0.5 rounded-full">Current</span>}
+                    {!w.is_available && <span className="text-[11px] bg-amber-100 text-amber-950 font-bold px-2 py-0.5 rounded-full">Full workload</span>}
+                  </span>
+                  <span className="block text-xs text-gray-600 mt-0.5">
+                    {w.active_tasks} open tasks · {w.distance_km === null ? 'location not known yet' : `${w.distance_km} km away`} · {w.success_rate === null ? 'no history yet' : `${percent(w.success_rate)} approved first time`}
+                  </span>
+                </span>
+                <span className="text-sm font-bold text-emerald-800 tabular-nums shrink-0">{Math.round(w.score)} pts</span>
+              </label>
+            ))}
+          </div>
+          <label className="block text-xs font-semibold text-gray-700">
+            Instructions for the worker (optional)
+            <input type="text" maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="For example: bring debris bags and a broom"
+              className="mt-1 w-full px-3.5 py-2 rounded-xl border border-gray-300 text-sm font-normal" />
+          </label>
+          <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
+            <button type="button" onClick={onClose} className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-sm font-bold rounded-xl">Cancel</button>
+            <button type="submit" disabled={saving || !chosen} className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold rounded-xl shadow-sm disabled:opacity-50">
+              {saving ? 'Assigning…' : 'Assign worker'}
+            </button>
+          </div>
+        </form>
+      )}
+    </Modal>
+  );
+}
+
+function InspectDialog({ c, onClose, on }) {
+  const extra = useLoad(async () => {
+    const [detail, duplicates] = await Promise.all([api.get(`/api/complaints/${c.id}`), api.get(`/api/ai/duplicates/${c.id}`)]);
+    return { history: detail.data.history, by: detail.data.citizen?.full_name, duplicates: duplicates.data };
+  }, [c.id, c.status]);
+
+  const facts = [
+    ['AI confidence', c.ai_confidence ? percent(c.ai_confidence) : '—'],
+    ['Objects found', c.ai_detection_count ?? '—'],
+    ['Recognised as', c.ai_classes?.length ? c.ai_classes.join(', ') : '—'],
+    ['Garbage before', points(c.before_coverage ?? c.ai_coverage)],
+    ['Garbage after', points(c.after_coverage)],
+    ['Improvement', points(c.improvement_score, 0)],
+  ];
+
+  return (
+    <Modal
+      title={c.title}
+      onClose={onClose}
+      size="max-w-3xl"
+      header={
+        <div className="flex flex-wrap items-center gap-2 mb-2">
+          <span className="font-mono text-sm font-bold text-slate-900 bg-slate-100 px-2.5 py-0.5 rounded-lg">{c.complaint_id}</span>
+          <StatusBadge status={c.status} />
+          <SeverityBadge severity={c.severity} />
+          <Deadline at={c.deadline_at} status={c.status} />
+        </div>
+      }
+    >
+      <div className="text-sm text-gray-700 space-y-1">
+        <p className="whitespace-pre-wrap break-words">{c.description}</p>
+        <p className="flex items-start gap-1 text-gray-600"><MapPin className="h-4 w-4 shrink-0 mt-0.5" /> {c.address || `${c.latitude}, ${c.longitude}`}</p>
+        <p className="text-gray-600">
+          {extra.data?.by && <>Reported by {extra.data.by} · </>}<span className="capitalize">{c.waste_category}</span> · {formatDate(c.created_at)}
+          {c.assigned_worker && <> · Worker: {c.assigned_worker}</>}
+        </p>
+      </div>
+
+      <div className={`grid gap-3 ${c.reopen_image ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+        <div className="space-y-1.5">
+          <p className="text-xs font-bold text-red-800">Citizen's photo</p>
+          <EvidencePhoto src={c.original_image} alt="Reported garbage" boxes={c.ai_boxes} empty="Sample record without a photo" />
+        </div>
+        <div className="space-y-1.5">
+          <p className="text-xs font-bold text-emerald-800">After cleaning</p>
+          <EvidencePhoto src={c.after_image} alt="After cleaning" empty={['resolved', 'verification_pending'].includes(c.status) ? 'Sample record without a photo' : 'Not cleaned yet'} />
+        </div>
+        {c.reopen_image && (
+          <div className="space-y-1.5">
+            <p className="text-xs font-bold text-purple-800">Reopened with</p>
+            <EvidencePhoto src={c.reopen_image} alt="Garbage seen again" />
+          </div>
+        )}
+      </div>
+
+      <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
+        <h4 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+          <Sparkles className="h-4 w-4 text-emerald-600" /> AI Analysis
+        </h4>
+        {c.ai_model_mode !== 'real' ? (
+          <p className="text-sm text-gray-700">This sample record has no photo, so there is no AI result.</p>
+        ) : (
+          <>
+            <dl className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-sm">
+              {facts.map(([k, v]) => (
+                <div key={k} className="bg-white p-2.5 rounded-xl border border-slate-200">
+                  <dt className="text-xs text-gray-600">{k}</dt>
+                  <dd className="font-bold text-slate-900 capitalize">{v}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="text-sm text-gray-700">{c.ai_recommendation || c.ai_message}</p>
+            <p className="text-xs text-gray-600">Percentages are the share of the photo covered by detected garbage, not its weight or volume. The final decision is yours.</p>
+          </>
+        )}
+      </div>
+
+      {extra.data?.duplicates.length > 0 && (
+        <div className="bg-amber-50 p-4 rounded-2xl border border-amber-200 space-y-2">
+          <h4 className="text-sm font-bold text-amber-950 flex items-center gap-1.5"><Copy className="h-4 w-4" /> Possible Duplicates Nearby</h4>
+          <ul className="space-y-1.5">
+            {extra.data.duplicates.slice(0, 4).map((d) => (
+              <li key={d.matched_complaint_id} className="text-sm text-amber-950 flex flex-wrap items-center gap-x-2">
+                <button onClick={() => on('focus', { id: d.matched_complaint_id })} className="font-mono font-bold underline">{d.matched_code}</button>
+                <span>{Math.round(d.distance_meters)} m away{d.similarity_score !== null && `, photo ${percent(d.similarity_score)} alike`}</span>
+                <span className="font-semibold">{percent(d.duplicate_probability)} likely the same</span>
+              </li>
+            ))}
+          </ul>
+          {['registered', 'pending_review'].includes(c.status) && (
+            <button onClick={() => on('reject', c, `Already reported as ${extra.data.duplicates[0].matched_code}`)} className="text-sm font-bold text-red-800 underline">
+              Reject this one as a duplicate
+            </button>
+          )}
+        </div>
+      )}
+
+      {c.rating && (
+        <p className="text-sm text-gray-700 flex items-center gap-1.5">
+          <Star className="h-4 w-4 text-amber-500 fill-amber-400" /> Citizen's rating: <strong>{c.rating}/5</strong>{c.feedback && <> · “{c.feedback}”</>}
+        </p>
+      )}
+
+      <details className="group">
+        <summary className="cursor-pointer text-sm font-bold text-gray-900">Timeline</summary>
+        <div className="pt-4">{extra.data ? <Timeline createdAt={c.created_at} history={extra.data.history} /> : <LoadingSpinner />}</div>
+      </details>
+
+      <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-gray-100">
+        <Actions c={c} on={on} full />
+      </div>
+    </Modal>
+  );
+}
+
+export default function AdminComplaintsPage() {
+  const { ask, toast } = useUI();
+  const [params, setParams] = useSearchParams();
+  const get = (k) => params.get(k) || '';
+  const [status, category, severity, search, sort, overdue, focus] = ['status', 'category', 'severity', 'search', 'sort', 'overdue', 'focus'].map(get);
+  const page = Math.max(1, Number(get('page')) || 1);
+  const [typed, setTyped] = useState(search);
+  const [inspected, setInspected] = useState(null);
+  const [assigning, setAssigning] = useState(null);
+  const [exporting, setExporting] = useState(false);
+
+  const change = (updates) => setParams((prev) => {
+    const next = new URLSearchParams(prev);
+    if (!('page' in updates) && !('focus' in updates)) next.delete('page');
+    Object.entries(updates).forEach(([k, v]) => (v ? next.set(k, v) : next.delete(k)));
+    return next;
+  }, { replace: true });
+
+  useEffect(() => {
+    if (typed === search) return undefined;
+    const timer = setTimeout(() => change({ search: typed }), 350);
+    return () => clearTimeout(timer);
+  }, [typed]);
+
+  const filters = { status, category, severity, search, overdue };
+  const query = new URLSearchParams(Object.entries({ ...filters, sort }).filter(([, v]) => v)).toString();
+  const { data, loading, error, reload } = useLoad(
+    async () => (await api.get(`/api/admin/complaints?limit=${PAGE}&skip=${(page - 1) * PAGE}&${query}`)).data,
+    [query, page]
+  );
+  const items = data?.items || [];
+  const total = data?.total || 0;
+  const pages = Math.max(1, Math.ceil(total / PAGE));
+
+  const openById = async (id) => {
+    try {
+      const { data: found } = await api.get(`/api/admin/complaints?limit=1&id=${id}`);
+      setInspected(found.items[0] || null);
+      if (!found.items[0]) toast('That complaint no longer exists.', 'error');
+    } catch (err) {
+      toast(errorText(err), 'error');
+    }
+  };
+
+  // Opened from a notification or from the map
+  useEffect(() => {
+    if (!focus) return;
+    openById(focus);
+    change({ focus: '' });
+  }, [focus]);
+
+  useEffect(() => {
+    window.addEventListener('civix:notification', reload);
+    return () => window.removeEventListener('civix:notification', reload);
+  }, [reload]);
+
+  const finish = (message, id) => {
+    toast(message);
+    reload();
+    if (inspected?.id === id) openById(id);
+  };
+
+  const run = async (c, question, url, body) => {
+    const notes = await ask(question);
+    if (notes === null) return;
+    try {
+      const res = await api.post(url, { ...body, notes });
+      finish(`${c.complaint_id}: ${res.data.message}`, c.id);
+    } catch (err) {
+      toast(errorText(err), 'error');
+      reload();
+    }
+  };
+
+  const on = (action, c, preset) => {
+    const id = { complaint_id: c.id };
+    const review = `/api/admin/complaints/${c.id}/review`;
+    switch (action) {
+      case 'inspect': return setInspected(c);
+      case 'focus': return openById(c.id);
+      case 'assign': return setAssigning(c);
+      case 'approve': return run(c, { title: `Approve ${c.complaint_id}?`, message: 'It will be ready for a worker. The citizen is notified.', confirm: 'Approve', input: { label: 'Note (optional)' } }, review, { action: 'approve' });
+      case 'reject': return run(c, { title: `Reject ${c.complaint_id}?`, message: 'The citizen will see the reason you write.', confirm: 'Reject complaint', danger: true, input: { label: 'Reason', required: true, value: preset, placeholder: 'For example: the photo does not show garbage' } }, review, { action: 'reject' });
+      case 'approveClean': return run(c, { title: 'Approve this cleaning?', message: `${c.complaint_id} will be marked as resolved and its map pin turns green.`, confirm: 'Approve cleaning', input: { label: 'Note (optional)' } }, '/api/admin/approve-resolution', id);
+      case 'sendBack': return run(c, { title: 'Send back for re-cleaning?', message: `${c.assigned_worker || 'The worker'} will be asked to clean the place again.`, confirm: 'Send back', input: { label: 'What is still missing?', required: true, placeholder: 'For example: bags behind the wall are still there' } }, '/api/admin/send-back', id);
+      case 'reopen': return run(c, { title: `Reopen ${c.complaint_id}?`, confirm: 'Reopen', input: { label: 'Reason (optional)' } }, '/api/admin/reopen', id);
+      default: return undefined;
+    }
+  };
+
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      const res = await api.get(`/api/admin/complaints/export?${query}`, { responseType: 'blob' });
+      const url = URL.createObjectURL(res.data);
+      const a = Object.assign(document.createElement('a'), { href: url, download: `civix-complaints-${new Date().toISOString().slice(0, 10)}.csv` });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      toast('The file could not be created.', 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const filtered = Object.values(filters).some(Boolean);
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-2xl font-black text-gray-900 tracking-tight">Municipal Complaint Queue</h2>
-          <p className="text-sm text-gray-500 mt-0.5">
-            Manage triage, worker dispatch with AI recommendations, and final cleanup approval.
-          </p>
+          <p className="text-sm text-gray-600 mt-0.5">Review reports, send workers, and approve finished cleanups.</p>
         </div>
-        <span className="text-xs font-mono font-bold bg-slate-900 text-white px-3 py-1.5 rounded-xl self-start sm:self-auto">
-          {total} Total Complaints In System
-        </span>
+        <button onClick={exportCsv} disabled={exporting || !total} className="self-start sm:self-auto shrink-0 px-4 py-2 bg-slate-900 hover:bg-slate-700 text-white rounded-xl text-sm font-bold flex items-center gap-2 transition-colors disabled:opacity-50">
+          <Download className="h-4 w-4" /> {exporting ? 'Preparing…' : 'Export CSV'}
+        </button>
       </div>
 
       {/* Filter Toolbar */}
-      <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm flex flex-col md:flex-row gap-4 items-stretch md:items-center justify-between">
-        <div className="flex flex-wrap gap-3 items-center">
-          <div className="relative w-full sm:w-60">
-            <Search className="h-4 w-4 absolute left-3 top-2.5 text-gray-400" />
-            <input
-              type="text"
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              placeholder="Search complaint ID or street..."
-              className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-gray-300 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-            />
-          </div>
-
-          <select
-            value={statusFilter}
-            onChange={e => setStatusFilter(e.target.value)}
-            className="px-3 py-1.5 rounded-xl border border-gray-300 text-xs bg-white focus:outline-none font-medium"
-          >
-            <option value="">All Statuses</option>
-            <option value="registered">Registered (Awaiting Review)</option>
-            <option value="assigned">Assigned</option>
-            <option value="in_progress">Cleaning In Progress</option>
-            <option value="verification_pending">Verification Pending</option>
-            <option value="resolved">Resolved (Approved)</option>
-            <option value="rejected">Rejected</option>
-          </select>
-
-          <select
-            value={categoryFilter}
-            onChange={e => setCategoryFilter(e.target.value)}
-            className="px-3 py-1.5 rounded-xl border border-gray-300 text-xs bg-white focus:outline-none font-medium"
-          >
-            <option value="">All Waste Categories</option>
-            <option value="plastic">Plastic</option>
-            <option value="organic">Organic</option>
-            <option value="paper">Paper</option>
-            <option value="metal">Metal</option>
-            <option value="construction">Construction</option>
-            <option value="mixed">Mixed</option>
-          </select>
+      <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm flex flex-wrap gap-2.5 items-center">
+        <div className="relative w-full lg:w-64">
+          <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
+          <input type="search" value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="Search complaints" placeholder="Search ID, title or address"
+            className="w-full pl-9 pr-3 py-2 rounded-xl border border-gray-300 text-xs" />
         </div>
+        <select aria-label="Status" value={status} onChange={(e) => change({ status: e.target.value })} className={SELECT}>
+          <option value="">All statuses</option>
+          {STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+        </select>
+        <select aria-label="Category" value={category} onChange={(e) => change({ category: e.target.value })} className={SELECT}>
+          <option value="">All categories</option>
+          {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+        </select>
+        <select aria-label="Severity" value={severity} onChange={(e) => change({ severity: e.target.value })} className={SELECT}>
+          <option value="">All severities</option>
+          {SEVERITIES.map((s) => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
+        </select>
+        <select aria-label="Order" value={sort} onChange={(e) => change({ sort: e.target.value })} className={SELECT}>
+          <option value="">Newest first</option>
+          <option value="oldest">Oldest first</option>
+          <option value="severity">Most severe first</option>
+        </select>
+        <label className={`${SELECT} flex items-center gap-2 cursor-pointer`}>
+          <input type="checkbox" checked={!!overdue} onChange={(e) => change({ overdue: e.target.checked ? 'true' : '' })} className="accent-red-600" />
+          Overdue only
+        </label>
+        {filtered && (
+          <button onClick={() => { setTyped(''); setParams({}, { replace: true }); }} className="text-xs font-bold text-emerald-800 hover:underline px-1">Clear filters</button>
+        )}
+        <span className="text-xs font-semibold text-gray-600 lg:ml-auto tabular-nums">{total} {filtered ? 'found' : 'in total'}</span>
       </div>
 
-      {/* Complaints Table */}
-      {loading ? (
+      {error ? <LoadError message={error} onRetry={reload} /> : loading && !data ? (
         <LoadingSpinner size="lg" className="py-24" />
-      ) : filtered.length === 0 ? (
-        <EmptyState title="No complaints found matching filters" />
+      ) : items.length === 0 ? (
+        <EmptyState title={filtered ? 'No complaints match these filters' : 'No complaints yet'} />
       ) : (
-        <div className="bg-white rounded-3xl border border-gray-200/80 shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
+        <div className={loading ? 'opacity-60 transition-opacity' : 'transition-opacity'}>
+          {/* Cards on phones */}
+          <div className="lg:hidden space-y-3">
+            {items.map((c) => (
+              <div key={c.id} className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-xs font-bold text-slate-900">{c.complaint_id}</span>
+                  <StatusBadge status={c.status} />
+                  <SeverityBadge severity={c.severity} />
+                  <Deadline at={c.deadline_at} status={c.status} />
+                </div>
+                <div>
+                  <p className="font-bold text-gray-900 text-sm">{c.title}</p>
+                  <p className="text-xs text-gray-600 mt-0.5">{c.address} · {formatDate(c.created_at)}</p>
+                  {c.assigned_worker && <p className="text-xs text-gray-700 mt-1 flex items-center gap-1"><Truck className="h-3.5 w-3.5 text-emerald-600" /> {c.assigned_worker}</p>}
+                </div>
+                <div className="flex flex-wrap gap-2"><Actions c={c} on={on} /></div>
+              </div>
+            ))}
+          </div>
+
+          {/* Table on computers */}
+          <div className="hidden lg:block bg-white rounded-3xl border border-gray-200/80 shadow-sm overflow-x-auto">
             <table className="w-full text-left text-xs divide-y divide-gray-100">
-              <thead className="bg-slate-50 text-gray-500 uppercase tracking-wider font-bold text-[10px]">
+              <thead className="bg-slate-50 text-gray-600 font-semibold">
                 <tr>
-                  <th className="px-4 py-3">ID / Date</th>
-                  <th className="px-4 py-3">Details & Category</th>
-                  <th className="px-4 py-3">Severity & AI Confidence</th>
-                  <th className="px-4 py-3">Current Status</th>
-                  <th className="px-4 py-3">Assigned Squad</th>
-                  <th className="px-4 py-3 text-right">Administrative Action</th>
+                  <th className="px-4 py-3">Complaint</th>
+                  <th className="px-3 py-3">Details</th>
+                  <th className="px-3 py-3">Severity</th>
+                  <th className="px-3 py-3">Status</th>
+                  <th className="px-3 py-3">Worker</th>
+                  <th className="px-4 py-3 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100 font-medium">
-                {filtered.map(comp => (
-                  <tr key={comp.id} className="hover:bg-slate-50/70 transition-colors">
-                    <td className="px-4 py-3.5 whitespace-nowrap">
-                      <p className="font-mono font-bold text-slate-900">{comp.complaint_id}</p>
-                      <p className="text-[10px] text-gray-400 mt-0.5">
-                        {comp.created_at ? new Date(comp.created_at).toLocaleDateString() : ''}
+              <tbody className="divide-y divide-gray-100">
+                {items.map((c) => (
+                  <tr key={c.id} className="hover:bg-slate-50/70">
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <p className="font-mono font-bold text-slate-900">{c.complaint_id}</p>
+                      <p className="text-gray-500 mt-0.5">{formatDate(c.created_at)}</p>
+                    </td>
+                    <td className="px-3 py-3 w-full max-w-0">
+                      <p className="font-bold text-gray-900 line-clamp-2">{c.title}</p>
+                      <p className="text-gray-600 truncate flex items-center gap-1 mt-0.5">
+                        <MapPin className="h-3 w-3 shrink-0" /><span className="truncate">{c.address || 'On the map'}</span>
                       </p>
+                      <p className="text-gray-600 capitalize mt-0.5">{c.waste_category}</p>
                     </td>
-
-                    <td className="px-4 py-3.5 max-w-[220px]">
-                      <p className="font-bold text-gray-900 truncate">{comp.title}</p>
-                      <p className="text-[11px] text-gray-400 truncate flex items-center gap-1 mt-0.5">
-                        <MapPin className="h-3 w-3 shrink-0" />
-                        <span>{comp.address || 'Address provided'}</span>
-                      </p>
-                      <span className="inline-block mt-1 text-[10px] uppercase font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
-                        {comp.waste_category}
-                      </span>
+                    <td className="px-3 py-3 whitespace-nowrap">
+                      <SeverityBadge severity={c.severity} />
+                      {c.ai_confidence > 0 && <p className="text-gray-600 mt-1">AI {percent(c.ai_confidence)} sure</p>}
                     </td>
-
-                    <td className="px-4 py-3.5 whitespace-nowrap">
-                      <SeverityBadge severity={comp.severity} />
-                      {comp.ai_confidence && (
-                        <p className="text-[10px] text-emerald-700 mt-1 font-mono font-semibold">
-                          YOLO: {(comp.ai_confidence * 100).toFixed(0)}% conf
-                        </p>
-                      )}
+                    <td className="px-3 py-3 whitespace-nowrap">
+                      <StatusBadge status={c.status} />
+                      <p className="mt-1"><Deadline at={c.deadline_at} status={c.status} /></p>
                     </td>
-
-                    <td className="px-4 py-3.5 whitespace-nowrap">
-                      <StatusBadge status={comp.status} />
+                    <td className="px-3 py-3 whitespace-nowrap text-gray-800">
+                      {c.assigned_worker || <span className="text-gray-500">Unassigned</span>}
                     </td>
-
-                    <td className="px-4 py-3.5 whitespace-nowrap text-gray-600">
-                      {comp.assigned_worker ? (
-                        <span className="flex items-center gap-1 font-semibold text-gray-800">
-                          <Truck className="h-3.5 w-3.5 text-emerald-600" />
-                          {comp.assigned_worker}
-                        </span>
-                      ) : (
-                        <span className="text-gray-400 italic">Unassigned</span>
-                      )}
-                    </td>
-
-                    <td className="px-4 py-3.5 whitespace-nowrap text-right space-x-1.5">
-                      {/* Inspect Evidence & Vision Metrics */}
-                      <button
-                        onClick={() => {
-                          setInspectedComplaint(comp);
-                          setInspectModalOpen(true);
-                        }}
-                        className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition-colors inline-flex items-center gap-1"
-                        title="Inspect Evidence & AI Metrics"
-                      >
-                        <Eye className="h-3.5 w-3.5" />
-                        <span>Inspect</span>
-                      </button>
-
-                      {/* Assign worker button */}
-                      {['registered', 'pending_review', 'assigned'].includes(comp.status) && (
-                        <button
-                          onClick={() => openAssignModal(comp)}
-                          className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-xs font-bold transition-colors inline-flex items-center gap-1"
-                          title="Assign Worker"
-                        >
-                          <UserCheck className="h-3.5 w-3.5" />
-                          <span>Assign</span>
-                        </button>
-                      )}
-
-                      {/* Approve Resolution button (Turns marker green) */}
-                      {comp.status === 'verification_pending' && (
-                        <button
-                          onClick={() => handleApproveResolution(comp.id)}
-                          className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-colors inline-flex items-center gap-1 shadow-sm"
-                          title="Approve Cleanup Resolution"
-                        >
-                          <Check className="h-3.5 w-3.5" />
-                          <span>Approve Clean</span>
-                        </button>
-                      )}
-
-                      {/* Approve/Reject review for fresh registered complaints */}
-                      {comp.status === 'registered' && (
-                        <>
-                          <button
-                            onClick={() => handleReviewAction(comp.id, 'approve')}
-                            className="p-1.5 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-lg"
-                            title="Approve Complaint"
-                          >
-                            <CheckCircle className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            onClick={() => handleReviewAction(comp.id, 'reject')}
-                            className="p-1.5 bg-red-50 text-red-700 hover:bg-red-100 rounded-lg"
-                            title="Reject Complaint"
-                          >
-                            <XCircle className="h-3.5 w-3.5" />
-                          </button>
-                        </>
-                      )}
+                    <td className="px-4 py-3">
+                      <div className="flex justify-end gap-1.5"><Actions c={c} on={on} /></div>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+
+          {pages > 1 && (
+            <nav aria-label="Pages" className="flex items-center justify-center gap-3 pt-4 text-sm">
+              <button disabled={page <= 1} onClick={() => change({ page: String(page - 1) })} aria-label="Previous page" className="p-2 rounded-xl border border-gray-300 bg-white disabled:opacity-40">
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <span className="text-gray-700 tabular-nums">Page {page} of {pages}</span>
+              <button disabled={page >= pages} onClick={() => change({ page: String(page + 1) })} aria-label="Next page" className="p-2 rounded-xl border border-gray-300 bg-white disabled:opacity-40">
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </nav>
+          )}
         </div>
       )}
 
-      {/* Intelligent Worker Assignment Modal (Module 05) */}
-      {assignModalOpen && selectedComplaint && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-              <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full">
-                  Intelligent Worker Scoring
-                </span>
-                <h3 className="text-lg font-black text-gray-900 mt-1">
-                  Assign Worker to {selectedComplaint.complaint_id}
-                </h3>
-              </div>
-              <button
-                onClick={() => setAssignModalOpen(false)}
-                className="p-2 text-gray-400 hover:text-gray-600 rounded-full"
-              >
-                ✕
-              </button>
-            </div>
-
-            <p className="text-xs text-gray-600">
-              Scored via distance, active workload capacity, and historical cleanup verification success rate.
-            </p>
-
-            {loadingRecommendations ? (
-              <LoadingSpinner size="md" className="py-8" />
-            ) : (
-              <form onSubmit={handleAssignSubmit} className="space-y-4">
-                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                  {recommendedWorkers.map((w, idx) => {
-                    const isSelected = assigningWorkerId === (w.id || w.worker_id);
-                    return (
-                      <div
-                        key={w.id || w.worker_id || idx}
-                        onClick={() => setAssigningWorkerId(w.id || w.worker_id)}
-                        className={`p-3 rounded-2xl border cursor-pointer transition-all flex items-center justify-between ${
-                          isSelected
-                            ? 'border-emerald-600 bg-emerald-50/50 shadow-sm'
-                            : 'border-gray-200 hover:border-gray-300'
-                        }`}
-                      >
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-gray-900 text-xs">{w.full_name || w.worker_name}</span>
-                            {idx === 0 && (
-                              <span className="text-[9px] bg-emerald-600 text-white font-bold px-2 py-0.2 rounded-full uppercase">
-                                Top Recommended
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-[11px] text-gray-500 mt-0.5">
-                            Active Tasks: <strong>{w.active_tasks || 0}</strong> | Distance: <strong>{w.distance_km || '1.2'} km</strong>
-                          </p>
-                        </div>
-
-                        <div className="text-right">
-                          <span className="text-xs font-mono font-black text-emerald-700">
-                            {w.score ? `${w.score} pts` : `${(w.success_rate * 100).toFixed(0)}% fit`}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">
-                    Assignment Instructions / Notes
-                  </label>
-                  <input
-                    type="text"
-                    value={assignNotes}
-                    onChange={e => setAssignNotes(e.target.value)}
-                    placeholder="e.g. Bring debris removal bags and broom; urgent priority"
-                    className="w-full px-3.5 py-2 rounded-xl border border-gray-300 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-
-                <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
-                  <button
-                    type="button"
-                    onClick={() => setAssignModalOpen(false)}
-                    className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold rounded-xl transition-colors"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-md transition-colors"
-                  >
-                    Confirm Worker Assignment
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Evidence & AI Verification Inspection Modal */}
-      {inspectModalOpen && inspectedComplaint && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-sm font-black text-slate-900 bg-slate-100 px-2.5 py-0.5 rounded-lg">
-                    {inspectedComplaint.complaint_id}
-                  </span>
-                  <StatusBadge status={inspectedComplaint.status} />
-                  <SeverityBadge severity={inspectedComplaint.severity} />
-                </div>
-                <h3 className="text-base font-black text-gray-900 mt-1">{inspectedComplaint.title}</h3>
-              </div>
-              <button
-                onClick={() => setInspectModalOpen(false)}
-                className="p-2 text-gray-400 hover:text-gray-600 rounded-full"
-              >
-                ✕
-              </button>
-            </div>
-
-            {/* Before vs After Photographs */}
-            <div>
-              <h4 className="text-xs font-bold text-gray-700 uppercase tracking-wider mb-2">Photographic Evidence Comparison</h4>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <span className="text-[10px] font-bold uppercase text-red-700 bg-red-50 px-2 py-0.5 rounded">
-                    Citizen Initial Photo
-                  </span>
-                  <div className="h-44 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 text-xs">
-                    {inspectedComplaint.original_image ? (
-                      <img src={inspectedComplaint.original_image} alt="Initial Evidence" className="w-full h-full object-cover" />
-                    ) : (
-                      <span>No photo uploaded</span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <span className="text-[10px] font-bold uppercase text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
-                    Worker Cleanup Evidence
-                  </span>
-                  <div className="h-44 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 text-xs">
-                    {inspectedComplaint.after_image ? (
-                      <img src={inspectedComplaint.after_image} alt="After-Cleaning Proof" className="w-full h-full object-cover" />
-                    ) : (
-                      <span>Awaiting worker cleanup upload</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Computer Vision & Verification Metrics */}
-            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80 space-y-3">
-              <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
-                  <Sparkles className="h-4 w-4 text-emerald-600" />
-                  YOLOv8 Detection & Cleanup Verification Metrics
-                </h4>
-                <span className="text-[10px] font-mono font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full uppercase">
-                  {inspectedComplaint.ai_model_mode === 'real' ? 'Genuine Pixel Inference' : 'Pretrained Inference'}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-[11px]">
-                <div className="bg-white p-2.5 rounded-xl border border-slate-200">
-                  <span className="text-gray-500">Model Engine:</span>
-                  <p className="font-bold text-slate-900 font-mono">{inspectedComplaint.ai_model_name || 'YOLOv8n (COCO)'}</p>
-                </div>
-                <div className="bg-white p-2.5 rounded-xl border border-slate-200">
-                  <span className="text-gray-500">Detection Confidence:</span>
-                  <p className="font-bold text-emerald-700 font-mono">
-                    {inspectedComplaint.ai_confidence ? `${(inspectedComplaint.ai_confidence * 100).toFixed(0)}%` : 'N/A'}
-                  </p>
-                </div>
-                <div className="bg-white p-2.5 rounded-xl border border-slate-200">
-                  <span className="text-gray-500">Objects Detected:</span>
-                  <p className="font-bold text-slate-900 font-mono">
-                    {inspectedComplaint.ai_detection_count !== undefined ? `${inspectedComplaint.ai_detection_count} detected` : 'N/A'}
-                  </p>
-                </div>
-                <div className="bg-white p-2.5 rounded-xl border border-slate-200">
-                  <span className="text-gray-500">Initial Waste Coverage:</span>
-                  <p className="font-bold text-slate-900 font-mono">
-                    {inspectedComplaint.before_coverage !== null && inspectedComplaint.before_coverage !== undefined
-                      ? `${inspectedComplaint.before_coverage.toFixed(1)}%`
-                      : (inspectedComplaint.ai_coverage ? `${inspectedComplaint.ai_coverage.toFixed(1)}%` : '0.0%')}
-                  </p>
-                </div>
-                <div className="bg-white p-2.5 rounded-xl border border-slate-200">
-                  <span className="text-gray-500">Post-Clean Coverage:</span>
-                  <p className="font-bold text-slate-900 font-mono">
-                    {inspectedComplaint.after_coverage !== null && inspectedComplaint.after_coverage !== undefined
-                      ? `${inspectedComplaint.after_coverage.toFixed(1)}%`
-                      : 'Pending'}
-                  </p>
-                </div>
-                <div className="bg-white p-2.5 rounded-xl border border-slate-200">
-                  <span className="text-gray-500">Estimated Improvement:</span>
-                  <p className="font-bold text-emerald-700 font-mono">
-                    {inspectedComplaint.improvement_score !== null && inspectedComplaint.improvement_score !== undefined
-                      ? `${inspectedComplaint.improvement_score.toFixed(1)}%`
-                      : 'Pending'}
-                  </p>
-                </div>
-              </div>
-
-              {inspectedComplaint.ai_classes && inspectedComplaint.ai_classes.length > 0 && (
-                <div className="text-[11px] bg-white p-2.5 rounded-xl border border-slate-200">
-                  <span className="text-gray-500">Detected COCO Waste Classes: </span>
-                  <strong className="text-slate-800 capitalize">
-                    {Array.isArray(inspectedComplaint.ai_classes) ? inspectedComplaint.ai_classes.join(', ') : inspectedComplaint.ai_classes}
-                  </strong>
-                </div>
-              )}
-
-              {inspectedComplaint.ai_recommendation && (
-                <div className="text-[11px] bg-emerald-50/70 p-2.5 rounded-xl border border-emerald-200 text-emerald-900">
-                  <span className="font-bold">AI Recommendation: </span>
-                  <span>{inspectedComplaint.ai_recommendation}</span>
-                </div>
-              )}
-
-              <p className="text-[10px] text-gray-400 italic">
-                * Note: Metric represents estimated 2D bounding-box coverage reduction on image pixels, not certified physical waste mass. Administrative review is required for resolution.
-              </p>
-            </div>
-
-            {/* Modal Actions */}
-            <div className="flex items-center justify-between pt-3 border-t border-gray-100">
-              <button
-                type="button"
-                onClick={() => setInspectModalOpen(false)}
-                className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold rounded-xl transition-colors"
-              >
-                Close
-              </button>
-
-              {inspectedComplaint.status === 'verification_pending' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInspectModalOpen(false);
-                    handleApproveResolution(inspectedComplaint.id);
-                  }}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-md transition-colors flex items-center gap-1.5"
-                >
-                  <Check className="h-4 w-4" />
-                  <span>Approve Resolution & Mark Clean</span>
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
+      {inspected && <InspectDialog key={inspected.id} c={inspected} on={on} onClose={() => setInspected(null)} />}
+      {assigning && (
+        <AssignDialog complaint={assigning} onClose={() => setAssigning(null)} onDone={(name) => {
+          const c = assigning;
+          setAssigning(null);
+          finish(`${c.complaint_id} was assigned to ${name}.`, c.id);
+        }} />
       )}
     </div>
   );

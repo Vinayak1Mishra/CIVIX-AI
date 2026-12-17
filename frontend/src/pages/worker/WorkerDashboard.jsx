@@ -1,45 +1,48 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../services/api';
 import StatsCard from '../../components/StatsCard';
 import { StatusBadge, SeverityBadge } from '../../components/ComplaintStatusBadge';
 import LoadingSpinner from '../../components/LoadingSpinner';
 import EmptyState from '../../components/EmptyState';
+import LoadError from '../../components/LoadError';
+import Deadline from '../../components/Deadline';
+import { useLoad } from '../../lib/useLoad';
+import { percent } from '../../lib/format';
 import {
   Truck,
   CheckCircle2,
   Clock,
   ArrowRight,
   MapPin,
-  Play,
-  UploadCloud,
+  Navigation,
   ShieldCheck
 } from 'lucide-react';
 
 export default function WorkerDashboard() {
-  const [tasks, setTasks] = useState([]);
-  const [performance, setPerformance] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const { data, loading, error, reload } = useLoad(async () => {
+    const [tasks, performance, route] = await Promise.all([
+      api.get('/api/worker/tasks'), api.get('/api/worker/performance'), api.get('/api/worker/route'),
+    ]);
+    return { tasks: tasks.data, performance: performance.data, route: route.data };
+  });
 
   useEffect(() => {
-    async function loadWorkerData() {
-      try {
-        const [tasksRes, perfRes] = await Promise.all([
-          api.get('/api/worker/tasks'),
-          api.get('/api/worker/performance')
-        ]);
-        setTasks(tasksRes.data || []);
-        setPerformance(perfRes.data);
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    loadWorkerData();
-  }, []);
+    window.addEventListener('civix:notification', reload);
+    return () => window.removeEventListener('civix:notification', reload);
+  }, [reload]);
 
-  if (loading) return <LoadingSpinner size="lg" className="py-24" />;
+  if (loading && !data) return <LoadingSpinner size="lg" className="py-24" />;
+  if (error && !data) return <LoadError message={error} onRetry={reload} />;
+
+  const { tasks, performance, route } = data;
+  const openStops = route?.stops.filter((s) => !s.done) || [];
+  // Google Maps opens with every remaining stop in the planned order
+  const directions = openStops.length > 0 && `https://www.google.com/maps/dir/?${new URLSearchParams({
+    api: '1', travelmode: 'driving',
+    destination: `${openStops[openStops.length - 1].lat},${openStops[openStops.length - 1].lon}`,
+    waypoints: openStops.slice(0, -1).slice(0, 9).map((s) => `${s.lat},${s.lon}`).join('|'),
+  })}`;
 
   const activeTasks = tasks.filter(t => ['assigned', 'in_progress'].includes(t.status));
   const completedTasks = tasks.filter(t => ['verification_pending', 'resolved'].includes(t.status));
@@ -48,7 +51,7 @@ export default function WorkerDashboard() {
     <div className="space-y-6">
       {/* Worker Hero Banner */}
       <div className="bg-gradient-to-r from-emerald-800 to-slate-900 rounded-3xl p-6 sm:p-8 text-white shadow-md">
-        <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 bg-white/10 px-2.5 py-0.5 rounded-full">
+        <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300 bg-white/10 px-2.5 py-0.5 rounded-full">
           Sanitation Operative
         </span>
         <h2 className="text-2xl sm:text-3xl font-black tracking-tight mt-1">
@@ -79,12 +82,40 @@ export default function WorkerDashboard() {
           color="emerald"
         />
         <StatsCard
-          title="AI Success Rate"
-          value={performance ? `${((performance.verification_success_rate || 0.85) * 100).toFixed(0)}%` : '85%'}
+          title="Approved First Time"
+          value={percent(performance.verification_success_rate)}
           icon={ShieldCheck}
           color="emerald"
         />
       </div>
+
+      {/* Route planned by the administrator */}
+      {openStops.length > 0 && (
+        <div className="bg-white p-5 sm:p-6 rounded-3xl border border-emerald-200 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="font-bold text-gray-900 text-base flex items-center gap-2">
+                <Navigation className="h-4 w-4 text-emerald-600" /> Today's Planned Route
+              </h3>
+              <p className="text-sm text-gray-600 mt-0.5">
+                {openStops.length} of {route.stops.length} stops left · about {route.total_distance_km} km in total
+              </p>
+            </div>
+            <a href={directions} target="_blank" rel="noopener noreferrer" className="self-start px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold rounded-xl flex items-center gap-1.5">
+              <MapPin className="h-4 w-4" /> Open in Google Maps
+            </a>
+          </div>
+          <ol className="space-y-2">
+            {route.stops.map((s) => (
+              <li key={s.stop_order} className="flex items-center gap-3 text-sm">
+                <span className={`h-6 w-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${s.done ? 'bg-gray-200 text-gray-600' : 'bg-emerald-600 text-white'}`}>{s.stop_order}</span>
+                <span className={`min-w-0 flex-1 truncate ${s.done ? 'text-gray-500 line-through' : 'text-gray-800'}`}>{s.address || s.title}</span>
+                {s.mine && !s.done && <Link to={`/worker/tasks/${s.complaint_db_id}`} className="font-bold text-emerald-700 hover:underline">Open</Link>}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
 
       {/* Active Tasks Queue */}
       <div className="bg-white p-6 rounded-3xl border border-gray-200/80 shadow-sm space-y-4">
@@ -111,12 +142,13 @@ export default function WorkerDashboard() {
                 className="p-4 rounded-2xl bg-slate-50 border border-slate-200 hover:border-emerald-300 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
               >
                 <div>
-                  <div className="flex items-center gap-2 mb-1">
+                  <div className="flex flex-wrap items-center gap-2 mb-1">
                     <span className="font-mono font-bold text-slate-900 bg-white px-2 py-0.5 rounded border">
                       {task.complaint_id}
                     </span>
                     <StatusBadge status={task.status} />
                     <SeverityBadge severity={task.severity} />
+                    <Deadline at={task.deadline_at} status={task.status} />
                   </div>
                   <h4 className="font-bold text-gray-800 text-sm">{task.title}</h4>
                   <p className="text-gray-500 mt-0.5 flex items-center gap-1 text-[11px]">
@@ -129,7 +161,7 @@ export default function WorkerDashboard() {
                   to={`/worker/tasks/${task.complaint_db_id || task.complaint_id}`}
                   className="shrink-0 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs transition-colors flex items-center gap-1.5 self-start sm:self-auto"
                 >
-                  <span>Open Task & Upload Proof</span>
+                  <span>{task.status === 'assigned' ? 'Start Task' : 'Add Cleaning Photo'}</span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
               </div>

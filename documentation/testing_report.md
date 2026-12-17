@@ -1,5 +1,7 @@
 # CIVIX AI — Comprehensive Testing Report
 
+> This report describes version 1 and is kept for reference. For the current state see the [README](../README.md) and run `python -m pytest`.
+
 **Project:** CIVIX AI — Intelligent Urban Waste Management Platform  
 **Document:** Testing & Quality Assurance Report  
 **Course:** B.Tech IoT — Skill-Based Mini Project (SBMP), Semester VII  

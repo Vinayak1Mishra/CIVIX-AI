@@ -1,36 +1,22 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../services/api';
 import { StatusBadge, SeverityBadge } from '../../components/ComplaintStatusBadge';
 import LoadingSpinner from '../../components/LoadingSpinner';
 import EmptyState from '../../components/EmptyState';
+import LoadError from '../../components/LoadError';
+import Deadline from '../../components/Deadline';
+import { useLoad } from '../../lib/useLoad';
 import {
-  Truck,
   MapPin,
-  Calendar,
-  ArrowRight,
-  Clock,
-  CheckCircle2
+  ArrowRight
 } from 'lucide-react';
 
 export default function WorkerTasksPage() {
-  const [tasks, setTasks] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const { data, loading, error, reload } = useLoad(async () => (await api.get('/api/worker/tasks')).data);
+  const tasks = data || [];
   const [filterTab, setFilterTab] = useState('all');
-
-  useEffect(() => {
-    async function fetchTasks() {
-      try {
-        const res = await api.get('/api/worker/tasks');
-        setTasks(res.data || []);
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    fetchTasks();
-  }, []);
+  const count = (...statuses) => tasks.filter((t) => statuses.includes(t.status)).length;
 
   const filtered = tasks.filter(t => {
     if (filterTab === 'assigned') return t.status === 'assigned';
@@ -39,7 +25,8 @@ export default function WorkerTasksPage() {
     return true;
   });
 
-  if (loading) return <LoadingSpinner size="lg" className="py-24" />;
+  if (loading && !data) return <LoadingSpinner size="lg" className="py-24" />;
+  if (error && !data) return <LoadError message={error} onRetry={reload} />;
 
   return (
     <div className="space-y-6">
@@ -56,17 +43,17 @@ export default function WorkerTasksPage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-2 p-1 bg-gray-200/80 rounded-xl w-fit text-xs font-bold">
+      <div className="flex gap-2 p-1 bg-gray-200/80 rounded-xl w-fit max-w-full overflow-x-auto no-scrollbar text-xs font-bold">
         {[
           { id: 'all', label: `All (${tasks.length})` },
-          { id: 'assigned', label: 'To Start' },
-          { id: 'in_progress', label: 'In Progress' },
-          { id: 'completed', label: 'Submitted Proof' },
+          { id: 'assigned', label: `To Start (${count('assigned')})` },
+          { id: 'in_progress', label: `In Progress (${count('in_progress')})` },
+          { id: 'completed', label: `Submitted (${count('verification_pending', 'resolved')})` },
         ].map(tab => (
           <button
             key={tab.id}
             onClick={() => setFilterTab(tab.id)}
-            className={`px-3 py-1.5 rounded-lg transition-all ${
+            className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors ${
               filterTab === tab.id
                 ? 'bg-white text-gray-900 shadow-sm'
                 : 'text-gray-600 hover:text-gray-900'
@@ -87,18 +74,19 @@ export default function WorkerTasksPage() {
               className="bg-white p-5 rounded-3xl border border-gray-200/80 shadow-sm hover:shadow-md transition-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-4"
             >
               <div className="space-y-1.5">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-xs font-bold bg-slate-100 text-slate-800 px-2.5 py-0.5 rounded-md">
                     {t.complaint_id}
                   </span>
                   <StatusBadge status={t.status} />
                   <SeverityBadge severity={t.severity} />
-                  <span className="text-[10px] uppercase font-bold text-gray-400 bg-gray-100 px-2 py-0.5 rounded">
+                  <Deadline at={t.deadline_at} status={t.status} />
+                  <span className="text-[11px] uppercase font-bold text-gray-500 bg-gray-100 px-2 py-0.5 rounded">
                     {t.waste_category}
                   </span>
                 </div>
 
-                <h3 className="font-bold text-gray-900 text-sm">{t.title}</h3>
+                <h3 className="font-bold text-gray-900 text-base">{t.title}</h3>
                 <p className="text-xs text-gray-500 line-clamp-1">{t.description}</p>
 
                 <p className="text-xs text-emerald-800 font-medium flex items-center gap-1 mt-1">

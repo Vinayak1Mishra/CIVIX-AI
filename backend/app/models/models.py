@@ -1,13 +1,17 @@
 import uuid
 import enum
-import os
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import (
     Column, String, Boolean, Float, Integer, Text, DateTime, Date,
-    ForeignKey, Enum as SAEnum, JSON, UniqueConstraint, Index, TypeDecorator
+    ForeignKey, Enum as SAEnum, JSON, Index, LargeBinary, TypeDecorator
 )
 from sqlalchemy.orm import relationship
 from app.database.connection import Base
+
+
+def utcnow() -> datetime:
+    """Current UTC time without tzinfo, which is how every column in this database is stored."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 # Use String(36) for UUID columns to support both PostgreSQL and SQLite
@@ -34,6 +38,9 @@ class UserRole(str, enum.Enum):
 
 
 class WasteCategory(str, enum.Enum):
+    plastic = "plastic"
+    paper = "paper"
+    metal = "metal"
     household = "household"
     commercial = "commercial"
     construction = "construction"
@@ -65,6 +72,7 @@ class SeverityLevel(str, enum.Enum):
 class ImageType(str, enum.Enum):
     original = "original"
     after_cleaning = "after_cleaning"
+    reopen_evidence = "reopen_evidence"
 
 
 class AIModelMode(str, enum.Enum):
@@ -124,8 +132,8 @@ class User(Base):
     full_name = Column(String(255), nullable=False)
     role = Column(String(50), nullable=False, default=UserRole.citizen)
     is_active = Column(Boolean, default=True, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
 
     # Relationships
     complaints = relationship("Complaint", back_populates="citizen", foreign_keys="Complaint.citizen_id")
@@ -149,8 +157,8 @@ class Incident(Base):
     latitude = Column(Float)
     longitude = Column(Float)
     status = Column(String(50), default="active")
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
     primary_complaint = relationship("Complaint", foreign_keys=[primary_complaint_id])
     incident_reports = relationship("IncidentReport", back_populates="incident")
@@ -171,8 +179,8 @@ class Complaint(Base):
     longitude = Column(Float, nullable=False)
     address = Column(Text)
     incident_id = Column(GUID, ForeignKey("incidents.id"), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False, index=True)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
 
     __table_args__ = (
         Index("ix_complaints_status", "status"),
@@ -182,14 +190,15 @@ class Complaint(Base):
 
     citizen = relationship("User", back_populates="complaints", foreign_keys=[citizen_id])
     incident = relationship("Incident", foreign_keys=[incident_id])
-    images = relationship("ComplaintImage", back_populates="complaint", foreign_keys="ComplaintImage.complaint_id")
+    images = relationship("ComplaintImage", back_populates="complaint", foreign_keys="ComplaintImage.complaint_id",
+                          order_by="ComplaintImage.created_at")
     ai_analysis = relationship("AIAnalysis", back_populates="complaint", uselist=False)
     duplicate_matches = relationship("DuplicateMatch", back_populates="complaint", foreign_keys="DuplicateMatch.complaint_id")
     assignment = relationship("Assignment", back_populates="complaint", uselist=False)
-    verifications = relationship("Verification", back_populates="complaint")
+    verifications = relationship("Verification", back_populates="complaint", order_by="Verification.verified_at")
     notifications = relationship("Notification", back_populates="complaint")
-    history = relationship("ComplaintHistory", back_populates="complaint")
-    feedback = relationship("Feedback", back_populates="complaint")
+    history = relationship("ComplaintHistory", back_populates="complaint", order_by="ComplaintHistory.changed_at")
+    feedback = relationship("Feedback", back_populates="complaint", order_by="Feedback.created_at")
     sla_record = relationship("SLARecord", back_populates="complaint", uselist=False)
     route_stops = relationship("RouteStop", back_populates="complaint")
 
@@ -203,10 +212,18 @@ class ComplaintImage(Base):
     file_path = Column(Text, nullable=False)
     file_name = Column(String(255), nullable=False)
     uploaded_by = Column(GUID, ForeignKey("users.id"), nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
 
     complaint = relationship("Complaint", back_populates="images", foreign_keys=[complaint_id])
     uploader = relationship("User", foreign_keys=[uploaded_by])
+
+
+class StoredPhoto(Base):
+    """Photo contents. Used with Postgres, because most free hosts delete files on every restart."""
+    __tablename__ = "stored_photos"
+
+    path = Column(String(255), primary_key=True)
+    data = Column(LargeBinary, nullable=False)
 
 
 class AIAnalysis(Base):
@@ -223,7 +240,7 @@ class AIAnalysis(Base):
     coverage_percentage = Column(Float)
     validation_status = Column(String(50), default=ValidationStatus.valid)
     ai_message = Column(Text)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
 
     complaint = relationship("Complaint", back_populates="ai_analysis")
 
@@ -238,7 +255,7 @@ class DuplicateMatch(Base):
     distance_meters = Column(Float)
     time_diff_hours = Column(Float)
     duplicate_probability = Column(Float)
-    flagged_at = Column(DateTime, default=datetime.utcnow)
+    flagged_at = Column(DateTime, default=utcnow)
 
     complaint = relationship("Complaint", back_populates="duplicate_matches", foreign_keys=[complaint_id])
     matched_complaint = relationship("Complaint", foreign_keys=[matched_complaint_id])
@@ -250,7 +267,7 @@ class IncidentReport(Base):
     id = Column(GUID, primary_key=True, default=uuid.uuid4)
     incident_id = Column(GUID, ForeignKey("incidents.id"), nullable=False)
     complaint_id = Column(GUID, ForeignKey("complaints.id"), nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
     incident = relationship("Incident", back_populates="incident_reports")
     complaint = relationship("Complaint")
@@ -265,7 +282,7 @@ class Assignment(Base):
     assigned_by = Column(GUID, ForeignKey("users.id"), nullable=False)
     status = Column(String(50), default=AssignmentStatus.assigned, nullable=False)
     notes = Column(Text)
-    assigned_at = Column(DateTime, default=datetime.utcnow)
+    assigned_at = Column(DateTime, default=utcnow)
     accepted_at = Column(DateTime, nullable=True)
     started_at = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)
@@ -289,7 +306,7 @@ class Verification(Base):
     ai_recommendation = Column(Text)
     admin_decision = Column(String(50), nullable=True)
     admin_notes = Column(Text, nullable=True)
-    verified_at = Column(DateTime, default=datetime.utcnow)
+    verified_at = Column(DateTime, default=utcnow)
     admin_approved_at = Column(DateTime, nullable=True)
 
     complaint = relationship("Complaint", back_populates="verifications")
@@ -307,7 +324,7 @@ class Notification(Base):
     notification_type = Column(String(100))
     complaint_id = Column(GUID, ForeignKey("complaints.id"), nullable=True)
     is_read = Column(Boolean, default=False, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
 
     user = relationship("User", back_populates="notifications", foreign_keys=[user_id])
     complaint = relationship("Complaint", back_populates="notifications")
@@ -322,7 +339,7 @@ class ComplaintHistory(Base):
     old_status = Column(String(50))
     new_status = Column(String(50))
     notes = Column(Text)
-    changed_at = Column(DateTime, default=datetime.utcnow)
+    changed_at = Column(DateTime, default=utcnow)
 
     complaint = relationship("Complaint", back_populates="history")
     changer = relationship("User", foreign_keys=[changed_by])
@@ -343,7 +360,7 @@ class Hotspot(Base):
     risk_score = Column(Float)
     waste_categories = Column(JSON)
     last_reported_at = Column(DateTime)
-    detected_at = Column(DateTime, default=datetime.utcnow)
+    detected_at = Column(DateTime, default=utcnow)
     is_active = Column(Boolean, default=True)
 
 
@@ -358,7 +375,7 @@ class Forecast(Base):
     confidence_interval_low = Column(Float)
     confidence_interval_high = Column(Float)
     model_version = Column(String(50))
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
 
 class Route(Base):
@@ -373,7 +390,7 @@ class Route(Base):
     efficiency_score = Column(Float)
     status = Column(String(50), default=RouteStatus.planned)
     route_data = Column(JSON)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
     worker = relationship("User", back_populates="routes", foreign_keys=[worker_id])
     creator = relationship("User", foreign_keys=[created_by])
@@ -407,7 +424,7 @@ class WorkerMetrics(Base):
     avg_resolution_hours = Column(Float, default=0.0)
     recleaning_rate = Column(Float, default=0.0)
     verification_success_rate = Column(Float, default=0.0)
-    last_updated = Column(DateTime, default=datetime.utcnow)
+    last_updated = Column(DateTime, default=utcnow)
 
     worker = relationship("User", back_populates="worker_metrics")
 
@@ -423,7 +440,7 @@ class Feedback(Base):
     cleanliness_confirmed = Column(Boolean, default=False)
     reopen_requested = Column(Boolean, default=False)
     new_evidence_path = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
     complaint = relationship("Complaint", back_populates="feedback")
     citizen = relationship("User", back_populates="feedback_given", foreign_keys=[citizen_id])
@@ -457,7 +474,7 @@ class AnomalyAlert(Base):
     alert_message = Column(Text)
     recommended_action = Column(Text)
     is_acknowledged = Column(Boolean, default=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
 
 class ChatbotConversation(Base):
@@ -465,8 +482,8 @@ class ChatbotConversation(Base):
 
     id = Column(GUID, primary_key=True, default=uuid.uuid4)
     user_id = Column(GUID, ForeignKey("users.id"), nullable=False)
-    started_at = Column(DateTime, default=datetime.utcnow)
-    last_message_at = Column(DateTime, default=datetime.utcnow)
+    started_at = Column(DateTime, default=utcnow)
+    last_message_at = Column(DateTime, default=utcnow)
 
     user = relationship("User", back_populates="chatbot_conversations")
     messages = relationship("ChatbotMessage", back_populates="conversation", order_by="ChatbotMessage.created_at")
@@ -480,6 +497,6 @@ class ChatbotMessage(Base):
     role = Column(String(50), nullable=False)
     content = Column(Text, nullable=False)
     intent = Column(String(100), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
     conversation = relationship("ChatbotConversation", back_populates="messages")

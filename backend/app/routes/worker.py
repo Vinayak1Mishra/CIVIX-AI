@@ -1,225 +1,151 @@
 import uuid
-import os
-import shutil
-from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
-from sqlalchemy.orm import Session
-from sqlalchemy import desc
 
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from sqlalchemy import desc
+from sqlalchemy.orm import Session
+
+from app.authentication.auth import require_role
 from app.database.connection import get_db
 from app.models.models import (
-    Complaint, Assignment, Verification, ComplaintImage, User,
-    ComplaintStatus, ImageType, WorkerMetrics
+    Assignment, Complaint, ComplaintStatus, ImageType, Route, User, Verification, utcnow
 )
-from app.authentication.auth import get_current_user, require_role
-from app.services.complaint_service import record_status_change
-from app.services.notification_service import create_notification
-from app.services.ai_service import verify_cleanup as ai_verify
-from app.services.worker_metrics_service import update_worker_metrics
+from app.routes.complaints import add_image
+from app.services.ai_service import latest_image, verify_cleanup
+from app.services.complaint_service import find_complaint, record_status_change
+from app.services.notification_service import create_notification, notify_admins
+from app.services.storage_service import read_photo
+from app.services.worker_metrics_service import compute_worker_stats, update_worker_metrics
 
 router = APIRouter()
-UPLOAD_DIR = os.getenv("UPLOAD_DIR", "./storage/complaint_images")
+
+
+def _my_task(db: Session, ref: str, user: User):
+    complaint = find_complaint(db, ref)
+    assignment = db.query(Assignment).filter(Assignment.complaint_id == complaint.id,
+                                             Assignment.worker_id == str(user.id)).first()
+    if not assignment:
+        raise HTTPException(403, "This task is not assigned to you.")
+    return complaint, assignment
 
 
 @router.get("/tasks")
-def get_tasks(
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_role("worker"))
-):
-    assignments = db.query(Assignment).filter(
-        Assignment.worker_id == str(current_user.id)
-    ).order_by(desc(Assignment.assigned_at)).all()
-
+def get_tasks(db: Session = Depends(get_db), current_user: User = Depends(require_role("worker"))):
+    rows = (db.query(Assignment, Complaint).join(Complaint, Complaint.id == Assignment.complaint_id)
+            .filter(Assignment.worker_id == str(current_user.id)).order_by(desc(Assignment.assigned_at)).all())
     result = []
-    for a in assignments:
-        complaint = db.query(Complaint).filter(Complaint.id == a.complaint_id).first()
-        if not complaint:
-            continue
-
-        images = db.query(ComplaintImage).filter(
-            ComplaintImage.complaint_id == complaint.id,
-            ComplaintImage.image_type == ImageType.original
-        ).first()
-
+    for a, c in rows:
+        photo, sla = latest_image(c, ImageType.original), c.sla_record
         result.append({
             "assignment_id": str(a.id),
-            "complaint_id": complaint.complaint_id,
-            "complaint_db_id": str(complaint.id),
-            "title": complaint.title,
-            "description": complaint.description,
-            "waste_category": complaint.waste_category,
-            "status": complaint.status.value if hasattr(complaint.status, "value") else (str(complaint.status) if complaint.status else None),
+            "complaint_id": c.complaint_id,
+            "complaint_db_id": str(c.id),
+            "title": c.title,
+            "description": c.description,
+            "waste_category": c.waste_category,
+            "status": c.status,
             "assignment_status": a.status,
-            "severity": complaint.severity.value if hasattr(complaint.severity, "value") else (str(complaint.severity) if complaint.severity else None),
-            "latitude": complaint.latitude,
-            "longitude": complaint.longitude,
-            "address": complaint.address,
+            "notes": a.notes,
+            "severity": c.severity,
+            "latitude": c.latitude,
+            "longitude": c.longitude,
+            "address": c.address,
             "assigned_at": a.assigned_at.isoformat() if a.assigned_at else None,
-            "original_image": images.file_path if images else None,
+            "deadline_at": sla.deadline_at.isoformat() if sla and sla.deadline_at else None,
+            "original_image": photo.file_path if photo else None,
         })
     return result
 
 
+@router.get("/route")
+def get_my_route(db: Session = Depends(get_db), current_user: User = Depends(require_role("worker"))):
+    """The latest route an administrator planned for this worker, if any stops are still open."""
+    route = db.query(Route).filter(Route.worker_id == str(current_user.id)).order_by(desc(Route.created_at)).first()
+    if not route:
+        return None
+    stops = []
+    for s in route.stops:
+        c = s.complaint
+        mine = c.assignment and c.assignment.worker_id == str(current_user.id)
+        stops.append({"stop_order": s.stop_order, "complaint_id": c.complaint_id, "complaint_db_id": str(c.id),
+                      "title": c.title, "address": c.address, "lat": s.latitude, "lon": s.longitude,
+                      "status": c.status, "mine": bool(mine),
+                      "done": c.status not in ("registered", "pending_review", "assigned", "in_progress", "reopened")})
+    if all(s["done"] for s in stops):
+        return None
+    return {"id": str(route.id), "created_at": route.created_at.isoformat(), "stops": stops,
+            "total_distance_km": route.total_distance_km, "estimated_minutes": route.estimated_minutes}
+
+
 @router.post("/tasks/{complaint_id}/start")
-def start_task(
-    complaint_id: str,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_role("worker"))
-):
-    complaint = db.query(Complaint).filter(
-        (Complaint.id == complaint_id) | (Complaint.complaint_id == complaint_id)
-    ).first()
-    if not complaint:
-        raise HTTPException(404, "Complaint not found")
-
-    assignment = db.query(Assignment).filter(
-        Assignment.complaint_id == complaint.id,
-        Assignment.worker_id == str(current_user.id)
-    ).first()
-    if not assignment:
-        raise HTTPException(403, "This task is not assigned to you")
-
-    assignment.status = "in_progress"
-    assignment.started_at = datetime.utcnow()
-    record_status_change(db, complaint, ComplaintStatus.in_progress, str(current_user.id), "Worker started task")
-
-    admins = db.query(User).filter(User.role == "admin").all()
-    for admin in admins:
-        create_notification(db, str(admin.id), "Cleaning Started",
-            f"Worker {current_user.full_name} started cleaning for {complaint.complaint_id}.",
-            "cleaning_started", str(complaint.id))
-
+def start_task(complaint_id: str, db: Session = Depends(get_db),
+               current_user: User = Depends(require_role("worker"))):
+    complaint, assignment = _my_task(db, complaint_id, current_user)
+    if complaint.status != ComplaintStatus.assigned.value:
+        raise HTTPException(409, "Only a newly assigned task can be started.")
+    record_status_change(db, complaint, ComplaintStatus.in_progress, current_user.id, "Cleaning started")
+    assignment.status, assignment.started_at = "in_progress", utcnow()
+    notify_admins(db, "Cleaning Started", f"{current_user.full_name} started cleaning {complaint.complaint_id}.",
+                  "cleaning_started", str(complaint.id))
+    create_notification(db, complaint.citizen_id, "Cleaning Started",
+                        f"Cleaning has started for your complaint {complaint.complaint_id}.",
+                        "cleaning_started", str(complaint.id))
     db.commit()
     return {"message": "Task started"}
 
 
 @router.post("/tasks/{complaint_id}/upload-proof")
-async def upload_proof(
+def upload_proof(
     complaint_id: str,
     image: UploadFile = File(...),
-    notes: str = Form(""),
+    notes: str = Form("", max_length=1000),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_role("worker"))
 ):
-    complaint = db.query(Complaint).filter(
-        (Complaint.id == complaint_id) | (Complaint.complaint_id == complaint_id)
-    ).first()
-    if not complaint:
-        raise HTTPException(404, "Complaint not found")
+    complaint, assignment = _my_task(db, complaint_id, current_user)
+    if complaint.status not in ("assigned", "in_progress", "verification_pending"):
+        raise HTTPException(409, "This task is closed, so no new photo can be added.")
+    photo = read_photo(image)
 
-    assignment = db.query(Assignment).filter(
-        Assignment.complaint_id == complaint.id,
-        Assignment.worker_id == str(current_user.id)
-    ).first()
-    if not assignment:
-        raise HTTPException(403, "This task is not assigned to you")
+    if complaint.status == ComplaintStatus.assigned.value:  # worker went straight to the photo
+        record_status_change(db, complaint, ComplaintStatus.in_progress, current_user.id, "Cleaning started")
+        assignment.started_at = utcnow()
 
-    # Save after-cleaning image
-    ext = os.path.splitext(image.filename)[1].lower() or ".jpg"
-    fname = f"{uuid.uuid4()}{ext}"
-    path = os.path.join(UPLOAD_DIR, "after", fname)
-    os.makedirs(os.path.join(UPLOAD_DIR, "after"), exist_ok=True)
-    with open(path, "wb") as f:
-        shutil.copyfileobj(image.file, f)
-    file_url = f"/storage/complaint_images/after/{fname}"
-
-    # Save image record
-    after_img = ComplaintImage(
-        id=str(uuid.uuid4()),
-        complaint_id=complaint.id,
-        image_type=ImageType.after_cleaning,
-        file_path=file_url,
-        file_name=image.filename,
-        uploaded_by=str(current_user.id),
-    )
-    db.add(after_img)
+    before = latest_image(complaint, ImageType.original)
+    after = add_image(db, complaint, ImageType.after_cleaning, photo, image.filename, current_user)
     db.flush()
+    result = verify_cleanup(db, complaint, after_bytes=photo)
 
-    # Get original image
-    orig_img = db.query(ComplaintImage).filter(
-        ComplaintImage.complaint_id == complaint.id,
-        ComplaintImage.image_type == ImageType.original
-    ).first()
-
-    # Run AI verification
-    verify_result = ai_verify(db, complaint.id)
-
-    # Save verification record
-    existing_v = db.query(Verification).filter(Verification.complaint_id == complaint.id).first()
-    if existing_v:
-        db.delete(existing_v)
-        db.flush()
-
-    verification = Verification(
-        id=str(uuid.uuid4()),
-        complaint_id=complaint.id,
-        before_image_id=str(orig_img.id) if orig_img else None,
-        after_image_id=str(after_img.id),
-        before_garbage_area=verify_result.get("before_coverage", 0),
-        after_garbage_area=verify_result.get("after_coverage", 0),
-        improvement_score=verify_result.get("improvement_score", 0),
-        verification_status=verify_result.get("verification_status", "manual_review"),
-        ai_recommendation=verify_result.get("ai_recommendation", ""),
-        verified_at=datetime.utcnow(),
+    db.query(Verification).filter(Verification.complaint_id == complaint.id,
+                                  Verification.admin_decision.is_(None)).delete()
+    v = Verification(
+        id=str(uuid.uuid4()), complaint_id=complaint.id,
+        before_image_id=str(before.id) if before else None, after_image_id=str(after.id),
+        before_garbage_area=result["before_coverage"], after_garbage_area=result["after_coverage"],
+        improvement_score=result["improvement_score"], verification_status=result["verification_status"],
+        ai_recommendation=result["ai_recommendation"], verified_at=utcnow(),
     )
-    db.add(verification)
+    db.add(v)
+    verdict = v.verification_status.replace("_", " ")
+    record_status_change(db, complaint, ComplaintStatus.verification_pending, current_user.id,
+                         notes.strip() or f"Cleaning photo submitted. AI check: {verdict}")
+    assignment.status, assignment.completed_at = "completed", utcnow()
 
-    # Update complaint status
-    record_status_change(db, complaint, ComplaintStatus.verification_pending,
-                         str(current_user.id), f"Worker submitted evidence. AI: {verification.verification_status}")
-
-    assignment.status = "completed"
-    assignment.completed_at = datetime.utcnow()
-
-    # Notify admins
-    admins = db.query(User).filter(User.role == "admin").all()
-    for admin in admins:
-        create_notification(db, str(admin.id), "Evidence Submitted - Review Required",
-            f"Worker {current_user.full_name} submitted cleanup evidence for {complaint.complaint_id}. "
-            f"AI result: {verification.verification_status}. Improvement: {verification.improvement_score:.1f}%.",
-            "verification_pending", str(complaint.id))
-
-    # Notify worker of AI result
+    score = f" Improvement: {v.improvement_score:.0f}%." if v.improvement_score is not None else ""
+    notify_admins(db, "Evidence Submitted - Review Required",
+                  f"{current_user.full_name} submitted a cleaning photo for {complaint.complaint_id}. "
+                  f"AI check: {verdict}.{score}", "verification_pending", str(complaint.id))
     create_notification(db, str(current_user.id), "Evidence Submitted",
-        f"Your cleanup evidence for {complaint.complaint_id} has been submitted. "
-        f"AI verification: {verification.verification_status}.",
-        "evidence_submitted", str(complaint.id))
-
+                        f"Your photo for {complaint.complaint_id} was submitted. AI check: {verdict}.",
+                        "evidence_submitted", str(complaint.id))
+    update_worker_metrics(db, current_user.id)
     db.commit()
-    return {
-        "message": "Evidence submitted successfully",
-        "verification_status": verification.verification_status,
-        "improvement_score": verification.improvement_score,
-        "ai_recommendation": verification.ai_recommendation,
-        "before_coverage": verification.before_garbage_area,
-        "after_coverage": verification.after_garbage_area,
-        "before_count": verify_result.get("before_count", 0),
-        "after_count": verify_result.get("after_count", 0),
-        "model_name": verify_result.get("model_name", "Dual-Pipeline (Fine-Tuned Waste YOLOv8 + COCO Auxiliary)"),
-        "model_mode": verify_result.get("model_mode", "real"),
-        "disclaimer": verify_result.get("disclaimer", "Estimated 2D bounding-box coverage reduction; administrative approval mandatory.")
-    }
+    return {"message": "Evidence submitted successfully",
+            **{k: result.get(k) for k in ("verification_status", "improvement_score", "ai_recommendation",
+                                          "before_coverage", "after_coverage", "before_count", "after_count",
+                                          "model_name", "model_mode", "disclaimer")}}
 
 
 @router.get("/performance")
-def get_performance(
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_role("worker"))
-):
-    metrics = db.query(WorkerMetrics).filter(WorkerMetrics.worker_id == str(current_user.id)).first()
-    assignments = db.query(Assignment).filter(Assignment.worker_id == str(current_user.id)).all()
-
-    total = len(assignments)
-    completed = len([a for a in assignments if a.status == "completed"])
-    in_progress = len([a for a in assignments if a.status == "in_progress"])
-
-    return {
-        "worker_id": str(current_user.id),
-        "worker_name": current_user.full_name,
-        "total_assigned": total,
-        "total_completed": completed,
-        "in_progress": in_progress,
-        "avg_resolution_hours": metrics.avg_resolution_hours if metrics else 0,
-        "verification_success_rate": metrics.verification_success_rate if metrics else 0,
-        "recleaning_rate": metrics.recleaning_rate if metrics else 0,
-    }
+def get_performance(db: Session = Depends(get_db), current_user: User = Depends(require_role("worker"))):
+    return {"worker_id": str(current_user.id), "worker_name": current_user.full_name,
+            **compute_worker_stats(db, current_user.id)}

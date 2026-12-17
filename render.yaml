@@ -1,0 +1,17 @@
+# Render Blueprint: on render.com choose New > Blueprint and select this repository.
+services:
+  - type: web
+    name: civix-ai
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: SEED_DEMO_DATA
+        value: "true"
+      - key: STAFF_ACCESS_CODE
+        sync: false
+      # Optional: a Postgres address (for example from neon.tech) keeps data after a restart
+      - key: DATABASE_URL
+        sync: false

@@ -2,14 +2,14 @@
 Intelligent duplicate complaint detection using image embeddings,
 cosine similarity, geographical proximity, and temporal delta.
 """
-import io
 import math
 from datetime import datetime
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional 
 import numpy as np
-from PIL import Image
 
-_feature_extractor = None
+# Cosine similarity of the YOLOv8 backbone features. Different scenes measured up to about 0.76,
+# the same photo after cropping, darkening, flipping or rotating measured 0.97 or more.
+DIFFERENT_SCENE, SAME_SCENE = 0.80, 0.97
 
 
 def haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -33,50 +33,16 @@ def cosine_similarity(v1: np.ndarray, v2: np.ndarray) -> float:
     return float(dot / (norm1 * norm2))
 
 
-def extract_image_embedding(image_bytes: bytes) -> np.ndarray:
-    """
-    Extract normalized image embedding.
-    Uses MobileNetV3 feature extractor if torch is available,
-    otherwise uses standardized spatial color-texture descriptors.
-    """
-    global _feature_extractor
-    try:
-        import torch
-        import torchvision.models as models
-        import torchvision.transforms as transforms
-        if _feature_extractor is None:
-            model = models.mobilenet_v3_small(weights=models.MobileNet_V3_Small_Weights.DEFAULT)
-            model.classifier = torch.nn.Identity()  # Return 576-dim feature vector
-            model.eval()
-            _feature_extractor = model
+def extract_image_embedding(image_bytes: bytes) -> Optional[np.ndarray]:
+    """Visual fingerprint from the YOLOv8 backbone already loaded for garbage detection."""
+    from ai_engine.garbage_detection.inference import image_embedding
+    return image_embedding(image_bytes)
 
-        img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
-        transform = transforms.Compose([
-            transforms.Resize((224, 224)),
-            transforms.ToTensor(),
-            transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
-        ])
-        tensor = transform(img).unsqueeze(0)
-        with torch.no_grad():
-            feat = _feature_extractor(tensor).squeeze().numpy()
-        norm = np.linalg.norm(feat)
-        return feat / norm if norm > 0 else feat
-    except Exception:
-        # Fallback if torch unavailable
-        try:
-            img = Image.open(io.BytesIO(image_bytes)).convert("RGB").resize((64, 64))
-            arr = np.array(img, dtype=np.float32)
-            hist = np.histogramdd(arr.reshape(-1, 3), bins=(8, 8, 8), range=((0, 256), (0, 256), (0, 256)))[0]
-            flat = hist.flatten()
-            norm = np.linalg.norm(flat)
-            return flat / norm if norm > 0 else flat
-        except Exception:
-            # Deterministic vector derived from SHA256 of image bytes
-            import hashlib
-            h = hashlib.sha256(image_bytes).digest()
-            vec = np.frombuffer(h, dtype=np.uint8).astype(np.float32)
-            norm = np.linalg.norm(vec)
-            return vec / norm if norm > 0 else vec
+
+def image_match_score(v1: np.ndarray, v2: np.ndarray) -> float:
+    """0 = clearly different photos, 1 = same scene."""
+    cos = cosine_similarity(v1, v2)
+    return float(min(1.0, max(0.0, (cos - DIFFERENT_SCENE) / (SAME_SCENE - DIFFERENT_SCENE))))
 
 
 def evaluate_duplicate_probability(
@@ -102,7 +68,7 @@ def evaluate_duplicate_probability(
 
 
 def find_duplicates(
-    new_embedding: np.ndarray,
+    new_embedding: Optional[np.ndarray],
     new_lat: float,
     new_lon: float,
     new_timestamp: datetime,
@@ -127,16 +93,18 @@ def find_duplicates(
             continue
 
         cand_emb = cand.get("embedding")
-        if cand_emb is not None and isinstance(cand_emb, np.ndarray):
-            sim = cosine_similarity(new_embedding, cand_emb)
+        if new_embedding is not None and isinstance(cand_emb, np.ndarray):
+            sim = image_match_score(new_embedding, cand_emb)
+            prob = evaluate_duplicate_probability(sim, dist, dt_hours)
         else:
-            sim = 0.5  # Neutral assumption if embedding unavailable
-
-        prob = evaluate_duplicate_probability(sim, dist, dt_hours)
+            # No photo to compare: judge on place and time only, and say so with sim = None
+            sim = None
+            prob = round((0.30 * max(0.0, 1.0 - dist / 500.0)
+                          + 0.20 * max(0.0, 1.0 - dt_hours / 72.0)) / 0.50 * 0.75, 3)
         if prob >= 0.40:
             matches.append({
                 "matched_complaint_id": cand["id"],
-                "similarity_score": round(sim, 3),
+                "similarity_score": None if sim is None else round(sim, 3),
                 "distance_meters": round(dist, 1),
                 "time_diff_hours": round(dt_hours, 2),
                 "duplicate_probability": prob

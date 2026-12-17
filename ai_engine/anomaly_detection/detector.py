@@ -1,9 +1,9 @@
 """
 Complaint Spike and Anomaly Detection Engine.
-Combines rolling z-score statistical monitoring with Isolation Forest unsupervised anomaly detection.
+Compares each ward's recent daily complaints with its own 14-day average (z-score).
 """
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 import numpy as np
 
@@ -38,20 +38,20 @@ def detect_area_anomalies(
         area_daily[area][dt] += 1
 
     alerts = []
-    now_date = datetime.now().date()
+    now_date = datetime.now(timezone.utc).date()  # complaint times are stored in UTC
 
     for area, dates_map in area_daily.items():
-        if len(dates_map) < 3:
-            continue
+        if len(dates_map) < 3 or sum(dates_map.values()) < 5:
+            continue  # too little data to call anything unusual
 
         # Split into historical baseline vs recent evaluation window
         history_counts = []
         recent_counts = []
 
-        for offset in range(baseline_window_days + evaluation_window_days, -1, -1):
+        for offset in range(baseline_window_days + evaluation_window_days - 1, -1, -1):
             check_date = now_date - timedelta(days=offset)
             cnt = dates_map.get(check_date, 0)
-            if offset > evaluation_window_days:
+            if offset >= evaluation_window_days:
                 history_counts.append(cnt)
             else:
                 recent_counts.append(cnt)
@@ -61,8 +61,7 @@ def detect_area_anomalies(
 
         mean = float(np.mean(history_counts))
         std = float(np.std(history_counts))
-        if std == 0.0:
-            std = 0.5
+        std = max(std, 0.5)  # a very quiet ward must not alert on one extra complaint
 
         recent_avg = float(np.mean(recent_counts)) if recent_counts else 0.0
         recent_total = sum(recent_counts)
@@ -83,7 +82,7 @@ def detect_area_anomalies(
                 "anomaly_score": anomaly_score,
                 "alert_type": "SPIKE",
                 "alert_message": (
-                    f"Surge alert for {area}: {recent_total} complaints in recent {evaluation_window_days} days "
+                    f"Surge alert for {area}: {recent_total} complaints in the last {evaluation_window_days} days "
                     f"(rate: {recent_avg:.1f}/day) significantly exceeds historical baseline of {mean:.1f}/day "
                     f"(z-score: {anomaly_score:.1f})."
                 ),

@@ -1,6 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import api from '../../services/api';
+import api, { errorText } from '../../services/api';
+import { useUI } from '../../context/UIContext';
+import { useLoad } from '../../lib/useLoad';
+import LoadError from '../../components/LoadError';
+import { CategoryDonut, TrendChart } from '../../components/Charts';
 import StatsCard from '../../components/StatsCard';
 import ComplaintMap from '../../components/ComplaintMap';
 import LoadingSpinner from '../../components/LoadingSpinner';
@@ -13,75 +17,41 @@ import {
   AlertTriangle,
   MapPin,
   TrendingUp,
-  Cpu,
   ArrowRight,
-  ShieldCheck,
   Sparkles
 } from 'lucide-react';
-import {
-  ResponsiveContainer,
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  Tooltip,
-  PieChart,
-  Pie,
-  Cell,
-  Legend
-} from 'recharts';
-
-const PIE_COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#6b7280'];
-
 export default function AdminDashboard() {
-  const [stats, setStats] = useState(null);
-  const [mapComplaints, setMapComplaints] = useState([]);
-  const [hotspots, setHotspots] = useState([]);
-  const [trendData, setTrendData] = useState([]);
-  const [categoryData, setCategoryData] = useState([]);
-  const [alerts, setAlerts] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const { toast } = useUI();
+  const { data, loading, error, reload, setData } = useLoad(async () => {
+    const [stats, map, spots, overview, alerts] = await Promise.all([
+      api.get('/api/admin/dashboard'),
+      api.get('/api/map/complaints'),
+      api.get('/api/map/hotspots'),
+      api.get('/api/analytics/overview?days=30'),
+      api.get('/api/admin/anomaly-alerts'),
+    ]);
+    return { stats: stats.data, map: map.data, hotspots: spots.data, overview: overview.data, alerts: alerts.data };
+  });
 
   useEffect(() => {
-    async function loadDashboardData() {
-      try {
-        const [statsRes, mapRes, hsRes, overviewRes, alertsRes] = await Promise.all([
-          api.get('/api/admin/dashboard'),
-          api.get('/api/map/complaints'),
-          api.get('/api/map/hotspots'),
-          api.get('/api/analytics/overview?days=30'),
-          api.get('/api/admin/anomaly-alerts'),
-        ]);
-
-        setStats(statsRes.data);
-        setMapComplaints(mapRes.data || []);
-        setHotspots(hsRes.data || []);
-        setAlerts(alertsRes.data || []);
-
-        if (overviewRes.data) {
-          setTrendData(overviewRes.data.daily_trend || []);
-          const cats = overviewRes.data.by_category || {};
-          setCategoryData(Object.keys(cats).map(k => ({ name: k, value: cats[k] })));
-        }
-      } catch (err) {
-        console.error('Failed to load dashboard:', err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    loadDashboardData();
-  }, []);
+    window.addEventListener('civix:notification', reload);
+    return () => window.removeEventListener('civix:notification', reload);
+  }, [reload]);
 
   const handleAcknowledgeAlert = async (alertId) => {
     try {
       await api.post(`/api/admin/anomaly-alerts/${alertId}/acknowledge`);
-      setAlerts(prev => prev.filter(a => a.id !== alertId));
+      setData((d) => ({ ...d, alerts: d.alerts.filter((a) => a.id !== alertId) }));
+      toast('Alert acknowledged.');
     } catch (err) {
-      console.error(err);
+      toast(errorText(err), 'error');
     }
   };
 
-  if (loading) return <LoadingSpinner size="lg" className="py-24" />;
+  if (loading && !data) return <LoadingSpinner size="lg" className="py-24" />;
+  if (error && !data) return <LoadError message={error} onRetry={reload} />;
+
+  const { stats, map: mapComplaints, hotspots, overview, alerts } = data;
 
   return (
     <div className="space-y-6">
@@ -94,8 +64,8 @@ export default function AdminDashboard() {
           <h1 className="text-2xl sm:text-3xl font-black tracking-tight mt-2 text-white">
             Smart Garbage Resolution & Analytics
           </h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Real-time complaint tracking, AI before/after verification, and predictive waste monitoring.
+          <p className="text-sm text-slate-300 mt-1">
+            Live complaint tracking, AI before/after verification, and predictive waste monitoring.
           </p>
         </div>
 
@@ -117,86 +87,92 @@ export default function AdminDashboard() {
       </div>
 
       {/* KPI Stats Row (Module 04 requirements) */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <StatsCard
           title="Total Complaints"
-          value={stats?.total_complaints || 0}
+          to="/admin/complaints"
+          value={stats.total_complaints}
           icon={FileText}
-          description="Cumulative registered reports"
+          description="All reports so far"
         />
         <StatsCard
           title="Pending Resolution"
-          value={stats?.pending || 0}
+          value={stats.pending}
           icon={Clock}
           color="amber"
-          description="Under review, assigned or cleaning"
+          description="In review, assigned or cleaning"
         />
         <StatsCard
           title="Cleaned & Approved"
-          value={stats?.resolved || 0}
+          to="/admin/complaints?status=resolved"
+          value={stats.resolved}
           icon={CheckCircle2}
           color="emerald"
-          description="Map markers turned Green"
+          description="Green pins on the map"
         />
         <StatsCard
           title="Overdue Tasks (SLA)"
-          value={stats?.overdue_complaints || 0}
+          to="/admin/complaints?overdue=true"
+          value={stats.overdue_complaints}
           icon={AlertTriangle}
           color="red"
-          description="Exceeded SLA response deadline"
+          description="Open past their deadline"
         />
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <StatsCard
           title="Verification Pending"
-          value={stats?.verification_pending || 0}
+          to="/admin/complaints?status=verification_pending"
+          value={stats.verification_pending}
           icon={Sparkles}
           color="orange"
-          description="Worker proof submitted"
+          description="Cleaning photos to check"
         />
         <StatsCard
           title="Active Sanitation Workers"
-          value={stats?.active_workers || 0}
+          to="/admin/workers"
+          value={stats.active_workers}
           icon={Users}
-          description="Field workforce deployed"
+          description="Accounts that can take tasks"
         />
         <StatsCard
           title="DBSCAN Hotspots"
+          to="/admin/map"
           value={hotspots.length}
           icon={MapPin}
           color="purple"
-          description="Persistent dumping clusters"
+          description="Places where dumping returns"
         />
         <StatsCard
           title="Rejected / Non-Garbage"
-          value={stats?.rejected || 0}
+          to="/admin/complaints?status=rejected"
+          value={stats.rejected}
           icon={XCircle}
           color="gray"
-          description="AI or admin rejected"
+          description="Closed without cleaning"
         />
       </div>
 
       {/* Anomaly Alerts Alert Strip */}
       {alerts.length > 0 && (
-        <div className="bg-red-50 border border-red-200 rounded-3xl p-5 space-y-3">
+        <div className="bg-red-50 border border-red-200 rounded-3xl p-4 sm:p-5 space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="font-bold text-red-900 text-sm flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 text-red-600 animate-pulse" />
-              Active Statistical Anomaly Spikes ({alerts.length})
+              Complaint Surges ({alerts.length})
             </h3>
-            <span className="text-[11px] text-red-600 font-semibold">Identified via rolling z-score baseline</span>
+            <span className="hidden sm:inline text-xs text-red-800 font-medium">Compared with each ward's 14-day average</span>
           </div>
 
           <div className="space-y-2">
             {alerts.map((al) => (
-              <div key={al.id} className="bg-white p-3.5 rounded-2xl border border-red-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+              <div key={al.id} className="bg-white p-3.5 rounded-2xl border border-red-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-sm">
                 <div>
                   <p className="font-bold text-gray-900">
-                    <span className="text-red-600 font-mono font-black uppercase mr-2">[{al.alert_type}]</span>
-                    {al.alert_message}
+                    {al.area_name}: {al.current_count} complaints in 2 days, usually about {al.historical_avg} per day
                   </p>
-                  <p className="text-gray-500 text-[11px] mt-0.5">{al.recommended_action}</p>
+                  <p className="text-gray-600 text-xs mt-0.5">{al.recommended_action}</p>
                 </div>
                 <button
                   onClick={() => handleAcknowledgeAlert(al.id)}
@@ -211,7 +187,7 @@ export default function AdminDashboard() {
       )}
 
       {/* Prominent GIS Map Display */}
-      <div className="bg-white p-6 rounded-3xl border border-gray-200/80 shadow-sm space-y-4">
+      <div className="bg-white p-4 sm:p-6 rounded-3xl border border-gray-200/80 shadow-sm space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h3 className="font-bold text-gray-900 text-base flex items-center gap-2">
@@ -219,7 +195,7 @@ export default function AdminDashboard() {
               Live City-Wide Waste GIS Map
             </h3>
             <p className="text-xs text-gray-500">
-              Red markers = Awaiting cleaning | Orange = In progress/Verifying | Green = Cleaned & Approved
+              The newest 500 complaints and the current hotspots
             </p>
           </div>
 
@@ -227,7 +203,7 @@ export default function AdminDashboard() {
             to="/admin/map"
             className="text-xs font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1"
           >
-            <span>Open Advanced GIS Map Controls</span>
+            <span>Open full map</span>
             <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         </div>
@@ -235,70 +211,33 @@ export default function AdminDashboard() {
         <ComplaintMap
           complaints={mapComplaints}
           hotspots={hotspots}
-          height="450px"
-          center={[12.9352, 77.6245]}
-          zoom={12}
+          height="clamp(320px, 50vh, 460px)"
+          renderAction={(c) => <Link to={`/admin/complaints?focus=${c.id}`} className="font-bold">Inspect</Link>}
         />
       </div>
 
       {/* Analytics Charts Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
         {/* Trend Area Chart */}
         <div className="bg-white p-6 rounded-3xl border border-gray-200/80 shadow-sm space-y-4">
           <div className="flex items-center justify-between">
-            <h3 className="font-bold text-gray-900 text-sm flex items-center gap-2">
+            <h3 className="font-bold text-gray-900 text-base flex items-center gap-2">
               <TrendingUp className="h-4 w-4 text-emerald-600" />
-              Daily Complaint Influx Trend (30 Days)
+              Complaints per Day, Last 30 Days
             </h3>
           </div>
 
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={trendData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="complaintGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.4} />
-                    <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <XAxis dataKey="date" tick={{ fontSize: 10 }} tickLine={false} />
-                <YAxis tick={{ fontSize: 10 }} tickLine={false} />
-                <Tooltip contentStyle={{ fontSize: '11px', borderRadius: '12px' }} />
-                <Area type="monotone" dataKey="count" stroke="#059669" strokeWidth={2} fillOpacity={1} fill="url(#complaintGrad)" name="Complaints" />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+          <TrendChart data={overview.daily_trend} />
         </div>
 
         {/* Waste Category Breakdown */}
         <div className="bg-white p-6 rounded-3xl border border-gray-200/80 shadow-sm space-y-4">
-          <h3 className="font-bold text-gray-900 text-sm flex items-center gap-2">
+          <h3 className="font-bold text-gray-900 text-base flex items-center gap-2">
             <FileText className="h-4 w-4 text-emerald-600" />
-            Waste Category Distribution
+            Waste Categories, Last 30 Days
           </h3>
 
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={categoryData}
-                  cx="50%"
-                  cy="50%"
-                  innerRadius={50}
-                  outerRadius={80}
-                  paddingAngle={4}
-                  dataKey="value"
-                  label={({ name, percent }) => `${name} ${(percent * 100).toFixed(0)}%`}
-                  labelLine={false}
-                >
-                  {categoryData.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={PIE_COLORS[index % PIE_COLORS.length]} />
-                  ))}
-                </Pie>
-                <Tooltip contentStyle={{ fontSize: '11px', borderRadius: '12px' }} />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
+          <CategoryDonut counts={overview.by_category} />
         </div>
       </div>
     </div>

@@ -1,11 +1,12 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import desc
 from typing import Optional
 
 from app.database.connection import get_db
-from app.models.models import Complaint, ComplaintStatus, Hotspot, SeverityLevel
-from app.authentication.auth import get_current_user
+from app.models.models import Complaint, ComplaintStatus, Hotspot
+from app.authentication.auth import get_current_user, require_role
+from app.services.hotspot_service import run_hotspot_detection
 
 router = APIRouter()
 
@@ -27,8 +28,9 @@ def get_map_complaints(
     if severity:
         q = q.filter(Complaint.severity == severity)
 
-    complaints = q.limit(500).all()
+    complaints = q.order_by(desc(Complaint.created_at)).limit(500).all()
 
+    # Red = waiting, orange = being cleaned or checked, green = done, gray = rejected
     def status_color(s):
         s = s.value if hasattr(s, 'value') else str(s)
         if s == "resolved":
@@ -54,26 +56,7 @@ def get_map_complaints(
     } for c in complaints]
 
 
-@router.get("/hotspots")
-def get_hotspots(
-    refresh: bool = False,
-    db: Session = Depends(get_db),
-    current_user=Depends(get_current_user)
-):
-    """Return hotspot cluster data for map visualization."""
-    if refresh:
-        from app.services.hotspot_service import run_hotspot_detection
-        hotspots = run_hotspot_detection(db)
-        db.commit()
-    else:
-        hotspots = db.query(Hotspot).filter(Hotspot.is_active == True).all()
-        if not hotspots:
-            try:
-                from app.services.hotspot_service import run_hotspot_detection
-                hotspots = run_hotspot_detection(db)
-                db.commit()
-            except Exception:
-                pass
+def _hotspot_list(hotspots):
     return [{
         "id": str(h.id),
         "hotspot_code": h.hotspot_code,
@@ -84,8 +67,25 @@ def get_hotspots(
         "complaint_count": h.complaint_count,
         "risk_score": h.risk_score,
         "avg_severity": h.avg_severity,
+        "waste_categories": h.waste_categories,
+        "recurrence_frequency": h.recurrence_frequency,
         "last_reported": h.last_reported_at.isoformat() if h.last_reported_at else None,
     } for h in hotspots]
+
+
+@router.get("/hotspots")
+def get_hotspots(db: Session = Depends(get_db), current_user=Depends(get_current_user)):
+    """Return hotspot cluster data for map visualization."""
+    return _hotspot_list(db.query(Hotspot).filter(Hotspot.is_active.is_(True))
+                         .order_by(desc(Hotspot.risk_score)).all())
+
+
+@router.post("/hotspots/refresh")
+def refresh_hotspots(db: Session = Depends(get_db), current_user=Depends(require_role("admin"))):
+    """Run DBSCAN again on the last 45 days of complaints."""
+    hotspots = run_hotspot_detection(db)
+    db.commit()
+    return _hotspot_list(sorted(hotspots, key=lambda h: -(h.risk_score or 0)))
 
 
 @router.get("/heatmap")

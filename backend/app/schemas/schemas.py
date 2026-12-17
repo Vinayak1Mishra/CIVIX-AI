@@ -8,9 +8,10 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 
 class UserCreate(BaseModel):
     email: EmailStr
-    password: str = Field(min_length=6)
-    full_name: str = Field(min_length=2)
+    password: str = Field(min_length=6, max_length=128)
+    full_name: str = Field(min_length=2, max_length=120)
     role: str = Field(default="citizen")
+    staff_code: Optional[str] = None
 
     @field_validator("role")
     @classmethod
@@ -18,6 +19,22 @@ class UserCreate(BaseModel):
         if v not in ("citizen", "admin", "worker"):
             raise ValueError("Role must be citizen, admin, or worker")
         return v
+
+
+    @field_validator("full_name")
+    @classmethod
+    def clean_name(cls, v):
+        v = " ".join(v.split())
+        if len(v) < 2:
+            raise ValueError("Please enter your full name")
+        return v
+
+
+class StaffCreate(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+    full_name: str = Field(min_length=2, max_length=120)
+    role: str = Field(default="worker", pattern="^(worker|admin)$")
 
 
 class UserLogin(BaseModel):
@@ -112,9 +129,58 @@ class ComplaintResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class HistoryItem(BaseModel):
+    old_status: Optional[str]
+    new_status: Optional[str]
+    notes: Optional[str]
+    changed_at: datetime
+    by: str
+
+
+class SLAInfo(BaseModel):
+    priority: Optional[str]
+    deadline_hours: Optional[int]
+    deadline_at: Optional[datetime]
+    resolved_at: Optional[datetime]
+    is_overdue: bool
+
+
+class FeedbackInfo(BaseModel):
+    rating: int
+    message: Optional[str]
+    cleanliness_confirmed: bool
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class VerificationInfo(BaseModel):
+    verification_status: str
+    improvement_score: Optional[float]
+    before_garbage_area: Optional[float]
+    after_garbage_area: Optional[float]
+    ai_recommendation: Optional[str]
+    admin_decision: Optional[str]
+    admin_notes: Optional[str]
+    verified_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ComplaintDetailResponse(ComplaintResponse):
+    """Everything the complaint page shows: timeline, deadline, worker, cleanup check and feedback."""
+    history: List[HistoryItem] = []
+    sla: Optional[SLAInfo] = None
+    assigned_worker: Optional[str] = None
+    assignment_notes: Optional[str] = None
+    verification: Optional[VerificationInfo] = None
+    feedback: Optional[FeedbackInfo] = None
+
+
 class ComplaintListResponse(BaseModel):
     items: List[ComplaintResponse]
     total: int
+    counts: dict = {}
     skip: int = 0
     limit: int = 20
 

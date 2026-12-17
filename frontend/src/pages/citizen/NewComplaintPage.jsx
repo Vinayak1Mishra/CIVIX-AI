@@ -1,27 +1,20 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import api from '../../services/api';
+import api, { errorText } from '../../services/api';
+import { CATEGORIES } from '../../lib/options';
+import EvidencePhoto from '../../components/EvidencePhoto';
 import LocationPicker from '../../components/LocationPicker';
 import {
-  UploadCloud,
   CheckCircle,
   AlertCircle,
   Cpu,
   Sparkles,
   ArrowRight,
   Camera,
-  Trash2,
-  Info
+  Trash2
 } from 'lucide-react';
 
-const CATEGORIES = [
-  { id: 'plastic', label: 'Plastic (Bags, bottles, packaging)' },
-  { id: 'organic', label: 'Organic / Food Waste' },
-  { id: 'paper', label: 'Paper & Cardboard' },
-  { id: 'metal', label: 'Metal & Cans' },
-  { id: 'construction', label: 'Construction Debris & Rubble' },
-  { id: 'mixed', label: 'Mixed / Unsegregated Garbage' },
-];
+const MAX_MB = 10;
 
 export default function NewComplaintPage() {
   const navigate = useNavigate();
@@ -31,7 +24,7 @@ export default function NewComplaintPage() {
   const [wasteCategory, setWasteCategory] = useState('plastic');
   const [latitude, setLatitude] = useState(12.9352);
   const [longitude, setLongitude] = useState(77.6245);
-  const [address, setAddress] = useState('Koramangala, Bengaluru');
+  const [address, setAddress] = useState('');
 
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
@@ -40,62 +33,81 @@ export default function NewComplaintPage() {
   const [prechecking, setPrechecking] = useState(false);
   const [aiPreviewResult, setAiPreviewResult] = useState(null);
 
+  const [placed, setPlaced] = useState(false);
+  const scanId = useRef(0);
+
+  // Frees the preview's memory when the photo changes or the page closes
+  useEffect(() => () => { if (imagePreview) URL.revokeObjectURL(imagePreview); }, [imagePreview]);
+
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [submittedComplaint, setSubmittedComplaint] = useState(null);
 
+  const clearPhoto = () => {
+    scanId.current += 1;
+    setImageFile(null);
+    setImagePreview(null);
+    setAiPreviewResult(null);
+    setPrechecking(false);
+  };
+
   const handleImageChange = async (e) => {
     const file = e.target.files[0];
+    e.target.value = ''; // lets the same photo be chosen again
     if (!file) return;
-
-    if (!file.type.startsWith('image/')) {
-      setError('Please upload an image file (JPEG, PNG, WebP).');
+    clearPhoto();
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setError('Please choose a JPEG, PNG or WebP photo.');
+      return;
+    }
+    if (file.size > MAX_MB * 1024 * 1024) {
+      setError(`This photo is larger than ${MAX_MB} MB. Please choose a smaller one.`);
       return;
     }
 
     setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
     setError('');
-    setAiPreviewResult(null);
 
-    // Run real-time AI pre-validation check
+    const id = scanId.current;
     setPrechecking(true);
     try {
       const formData = new FormData();
       formData.append('image', file);
       const res = await api.post('/api/ai/analyze-image', formData);
-      setAiPreviewResult(res.data);
+      if (id === scanId.current) setAiPreviewResult(res.data);
     } catch (err) {
-      console.warn('AI pre-check error:', err);
+      if (id !== scanId.current) return;
+      // A photo the server cannot read must be replaced; any other problem only skips the preview
+      if (err.response?.status === 400 || err.response?.status === 413) {
+        clearPhoto();
+        setError(errorText(err));
+      }
     } finally {
-      setPrechecking(false);
+      if (id === scanId.current) setPrechecking(false);
     }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!imageFile) {
-      setError('Please photograph or upload an image of the garbage.');
+    const problem = !imageFile ? 'Please add a photo of the garbage.'
+      : !placed ? 'Please mark the place on the map, or use your location.' : '';
+    setError(problem);
+    if (problem) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-
-    setError('');
     setSubmitting(true);
-
     try {
       const formData = new FormData();
-      formData.append('title', title);
-      formData.append('description', description);
-      formData.append('waste_category', wasteCategory);
-      formData.append('latitude', latitude);
-      formData.append('longitude', longitude);
-      formData.append('address', address);
-      formData.append('image', imageFile);
-
+      Object.entries({ title, description, waste_category: wasteCategory, latitude, longitude, address, image: imageFile })
+        .forEach(([key, value]) => formData.append(key, value));
       const res = await api.post('/api/complaints/', formData);
       setSubmittedComplaint(res.data);
+      window.scrollTo({ top: 0 });
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to submit complaint. Please check your connection.');
+      setError(errorText(err));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
       setSubmitting(false);
     }
@@ -116,41 +128,43 @@ export default function NewComplaintPage() {
             {submittedComplaint.complaint_id}
           </h2>
           <p className="text-sm text-gray-500 mt-1">
-            Assigned to municipal queue. Status: <strong className="text-emerald-700">{submittedComplaint.status}</strong>
+            Your report is in the municipal review queue. You will be notified at every step.
           </p>
         </div>
 
-        <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 text-left text-xs space-y-2">
-          <p className="font-bold text-gray-700 uppercase tracking-wider text-[11px]">AI Validation Diagnostics</p>
-          <div className="flex justify-between text-gray-600">
-            <span>Severity Estimate:</span>
-            <strong className="uppercase text-amber-600">{submittedComplaint.severity}</strong>
+        <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 text-left text-sm space-y-2">
+          <p className="font-bold text-gray-700 uppercase tracking-wider text-xs">Summary</p>
+          <div className="flex justify-between gap-4 text-gray-600">
+            <span>Severity</span>
+            <strong className="capitalize text-gray-900">{submittedComplaint.severity}</strong>
           </div>
-          <div className="flex justify-between text-gray-600">
-            <span>Coordinates:</span>
-            <span>{submittedComplaint.latitude}, {submittedComplaint.longitude}</span>
+          <div className="flex justify-between gap-4 text-gray-600">
+            <span>AI check</span>
+            <strong className="text-right text-gray-900">
+              {{ valid: 'Garbage found', manual_review: 'An officer will check the photo', invalid: 'No garbage found, an officer will check' }[submittedComplaint.ai_analysis?.validation_status] || 'An officer will check the photo'}
+            </strong>
           </div>
-          <div className="flex justify-between text-gray-600">
-            <span>Location:</span>
-            <span>{submittedComplaint.address}</span>
+          <div className="flex justify-between gap-4 text-gray-600">
+            <span>Location</span>
+            <span className="text-right text-gray-900">{submittedComplaint.address}</span>
           </div>
         </div>
 
-        <div className="flex gap-3 justify-center">
+        <div className="flex flex-col sm:flex-row gap-3 justify-center">
           <button
-            onClick={() => navigate('/citizen/complaints')}
+            onClick={() => navigate(`/citizen/complaints/${submittedComplaint.id}`)}
             className="px-5 py-2.5 bg-emerald-600 text-white rounded-xl font-bold text-sm hover:bg-emerald-700 transition-colors"
           >
-            Track in My Complaints
+            Track this complaint
           </button>
           <button
             onClick={() => {
               setSubmittedComplaint(null);
               setTitle('');
               setDescription('');
-              setImageFile(null);
-              setImagePreview(null);
-              setAiPreviewResult(null);
+              setAddress('');
+              setPlaced(false);
+              clearPhoto();
             }}
             className="px-5 py-2.5 bg-gray-100 text-gray-700 rounded-xl font-bold text-sm hover:bg-gray-200 transition-colors"
           >
@@ -166,12 +180,12 @@ export default function NewComplaintPage() {
       <div>
         <h2 className="text-2xl font-black text-gray-900 tracking-tight">Report Garbage Dumping</h2>
         <p className="text-sm text-gray-500 mt-1">
-          Upload on-site photographic evidence. Our AI vision pipeline validates debris presence and alerts municipal squads.
+          Upload on-site photographic evidence. The AI checks it and the municipal team is alerted.
         </p>
       </div>
 
       {error && (
-        <div className="p-4 rounded-2xl bg-red-50 border border-red-200 flex items-center gap-3 text-red-700 text-xs font-semibold">
+        <div role="alert" className="p-4 rounded-2xl bg-red-50 border border-red-200 flex items-center gap-3 text-red-700 text-sm font-semibold">
           <AlertCircle className="h-5 w-5 shrink-0" />
           <span>{error}</span>
         </div>
@@ -180,42 +194,37 @@ export default function NewComplaintPage() {
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Photographic Evidence Upload Box */}
         <div>
-          <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-2">
+          <p className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-2">
             Garbage Photograph (Required)
-          </label>
+          </p>
 
           {!imagePreview ? (
-            <label className="border-2 border-dashed border-gray-300 hover:border-emerald-500 rounded-2xl p-8 flex flex-col items-center justify-center cursor-pointer bg-slate-50/50 hover:bg-emerald-50/30 transition-all text-center">
-              <div className="h-12 w-12 bg-white rounded-full shadow-sm border border-gray-200 flex items-center justify-center text-gray-400 mb-3">
+            <label className="border-2 border-dashed border-gray-300 hover:border-emerald-500 rounded-2xl p-8 relative flex flex-col items-center justify-center cursor-pointer focus-within:ring-2 focus-within:ring-emerald-500 bg-slate-50/50 hover:bg-emerald-50/30 transition-all text-center">
+              <div className="h-12 w-12 bg-white rounded-full shadow-sm border border-gray-200 flex items-center justify-center text-gray-500 mb-3">
                 <Camera className="h-6 w-6" />
               </div>
               <p className="text-sm font-bold text-gray-700">Click to upload or capture garbage photo</p>
-              <p className="text-xs text-gray-400 mt-1">JPEG, PNG, or WebP up to 10MB</p>
-              <input type="file" accept="image/*" onChange={handleImageChange} className="hidden" />
+              <p className="text-xs text-gray-500 mt-1">JPEG, PNG, or WebP up to 10MB</p>
+              <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleImageChange} className="sr-only" />
             </label>
           ) : (
-            <div className="relative rounded-2xl overflow-hidden border border-gray-200 bg-black/5">
-              <img src={imagePreview} alt="Preview" className="w-full max-h-72 object-cover" />
+            <div className="relative">
+              <EvidencePhoto src={imagePreview} alt="Your photo" boxes={aiPreviewResult?.bounding_boxes} className="h-72" />
               <button
                 type="button"
-                onClick={() => {
-                  setImageFile(null);
-                  setImagePreview(null);
-                  setAiPreviewResult(null);
-                }}
-                className="absolute top-3 right-3 p-2 bg-red-600 text-white rounded-xl shadow-md hover:bg-red-700 transition-colors"
-                title="Remove photo"
+                onClick={clearPhoto}
+                className="absolute bottom-3 right-3 px-3 py-2 bg-white text-red-700 rounded-xl shadow-md hover:bg-red-50 transition-colors text-xs font-bold flex items-center gap-1.5"
               >
-                <Trash2 className="h-4 w-4" />
+                <Trash2 className="h-4 w-4" /> Remove
               </button>
             </div>
           )}
 
           {/* AI Pre-Validation Status Feedback */}
           {prechecking && (
-            <div className="mt-3 p-3 rounded-xl bg-blue-50 border border-blue-100 flex items-center gap-2 text-blue-700 text-xs">
-              <Cpu className="h-4 w-4 animate-spin shrink-0" />
-              <span>Running instant AI computer vision pre-scan on uploaded image...</span>
+            <div className="mt-3 p-3 rounded-xl bg-blue-50 border border-blue-100 flex items-center gap-2 text-blue-800 text-sm">
+              <Cpu className="h-4 w-4 animate-pulse shrink-0" />
+              <span>The AI is checking your photo…</span>
             </div>
           )}
 
@@ -236,33 +245,36 @@ export default function NewComplaintPage() {
                       : 'text-slate-500'
                 }`} />
                 <span>
-                  {aiPreviewResult.validation_status === 'valid' && 'AI Pre-Scan: Verified Municipal Waste'}
-                  {aiPreviewResult.validation_status === 'manual_review' && 'AI Pre-Scan: Manual Review Assigned (Complaint Accepted)'}
-                  {aiPreviewResult.validation_status === 'invalid' && 'AI Pre-Scan: Scene Unverified'}
+                  {aiPreviewResult.validation_status === 'valid' && 'AI check: garbage found'}
+                  {aiPreviewResult.validation_status === 'manual_review' && 'AI check: not sure, an officer will look (you can still submit)'}
+                  {aiPreviewResult.validation_status === 'invalid' && 'AI check: no garbage found. A clearer photo will help, but you can still submit.'}
                 </span>
                 {aiPreviewResult.confidence_score > 0 ? (
-                  <span className="text-[10px] ml-auto font-mono bg-white px-2 py-0.5 rounded border border-gray-200">
-                    {(aiPreviewResult.confidence_score * 100).toFixed(0)}% Confidence
+                  <span className="text-xs ml-auto shrink-0 font-mono bg-white px-2 py-0.5 rounded border border-gray-200">
+                    {(aiPreviewResult.confidence_score * 100).toFixed(0)}% sure
                   </span>
                 ) : (
-                  <span className="text-[10px] ml-auto font-mono bg-white px-2 py-0.5 rounded border border-gray-200 text-amber-700">
-                    Officer Inspection
+                  <span className="text-xs ml-auto shrink-0 font-mono bg-white px-2 py-0.5 rounded border border-gray-200 text-amber-700">
+                    Officer check
                   </span>
                 )}
               </div>
-              <p className="text-[11px] leading-relaxed">{aiPreviewResult.ai_message}</p>
+              {aiPreviewResult.validation_status !== 'invalid' && <p className="text-xs leading-relaxed">{aiPreviewResult.ai_message}</p>}
             </div>
           )}
         </div>
 
         {/* Title */}
         <div>
-          <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+          <label htmlFor="title" className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
             Complaint Summary
           </label>
           <input
+            id="title"
             type="text"
             required
+            minLength={5}
+            maxLength={200}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             className="w-full px-4 py-2.5 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm font-medium"
@@ -272,27 +284,33 @@ export default function NewComplaintPage() {
 
         {/* Category */}
         <div>
-          <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+          <p className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
             Primary Waste Category
-          </label>
-          <select
-            value={wasteCategory}
-            onChange={(e) => setWasteCategory(e.target.value)}
-            className="w-full px-4 py-2.5 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm bg-white font-medium"
-          >
+          </p>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2" role="radiogroup" aria-label="Primary waste category">
             {CATEGORIES.map((cat) => (
-              <option key={cat.id} value={cat.id}>{cat.label}</option>
+              <label
+                key={cat.id}
+                className={`cursor-pointer p-3 rounded-xl border transition-colors focus-within:ring-2 focus-within:ring-emerald-500 ${wasteCategory === cat.id ? 'border-emerald-600 bg-emerald-50 shadow-sm' : 'border-gray-300 hover:border-emerald-300'}`}
+              >
+                <input type="radio" name="category" value={cat.id} checked={wasteCategory === cat.id} onChange={() => setWasteCategory(cat.id)} className="sr-only" />
+                <span className="block text-sm font-bold text-gray-900">{cat.label}</span>
+                <span className="block text-xs text-gray-600 mt-0.5">{cat.hint}</span>
+              </label>
             ))}
-          </select>
+          </div>
         </div>
 
         {/* Description */}
         <div>
-          <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+          <label htmlFor="description" className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
             Detailed Description
           </label>
           <textarea
+            id="description"
             required
+            minLength={10}
+            maxLength={3000}
             rows={3}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
@@ -309,18 +327,23 @@ export default function NewComplaintPage() {
             onLocationChange={(lat, lon) => {
               setLatitude(lat);
               setLongitude(lon);
+              setPlaced(true);
             }}
           />
+          {!placed && <p className="mt-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">The place is not marked yet. Tap the map where the garbage is.</p>}
         </div>
 
         {/* Address / Landmark */}
         <div>
-          <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+          <label htmlFor="address" className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
             Area / Street / Landmark Address
           </label>
           <input
+            id="address"
             type="text"
             required
+            minLength={5}
+            maxLength={500}
             value={address}
             onChange={(e) => setAddress(e.target.value)}
             className="w-full px-4 py-2.5 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm font-medium"
@@ -333,7 +356,7 @@ export default function NewComplaintPage() {
           disabled={submitting}
           className="w-full py-3.5 px-6 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 text-base disabled:opacity-50"
         >
-          {submitting ? 'Registering with AI Verification...' : (
+          {submitting ? 'Sending and checking your photo…' : (
             <>
               <span>Submit Official Complaint</span>
               <ArrowRight className="h-4 w-4" />

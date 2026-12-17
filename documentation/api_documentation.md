@@ -8,6 +8,24 @@
 
 ---
 
+> [!IMPORTANT]
+> **Changes in version 2.** The live, always correct reference is `/docs` on the running server. Where the sections below differ, this list is right:
+>
+> | Area | Change |
+> |---|---|
+> | Register | Worker/admin sign-up needs `staff_code`, or is done by an admin: `POST /api/admin/staff` |
+> | Status changes | A change that makes no sense returns **409** (for example resolving an uncleaned complaint) |
+> | Photos | Checked to be real images, shrunk to 1600 px and saved as JPEG; otherwise **400** or **413** |
+> | Categories | `plastic`, `paper` and `metal` are accepted as well |
+> | `GET /api/complaints/{id}` | Also returns `history`, `sla`, `assigned_worker`, `verification`, `feedback`; a worker sees only own tasks |
+> | `POST /api/complaints/{id}/reopen` | Optional form fields `reason` and `image` |
+> | `GET /api/admin/complaints` | New: `search`, `overdue`, `open_only`, `sort` |
+> | New admin calls | `GET complaints/export`, `POST send-back`, `POST anomaly-scan`, `PATCH workers/{id}/active` |
+> | `POST /api/map/hotspots/refresh` | Replaces `?refresh=true`; admin only |
+> | `GET /api/analytics/forecast` | Decimal values with an 80% range; accuracy at `/forecast/model`; **503** instead of invented numbers if the model is missing |
+> | `POST /api/routes/optimize` | Optional `assign: true`; the worker reads it at `GET /api/worker/route` |
+> | WebSocket | Connect to `/ws/notifications` and send `{"token": "..."}` as the first message |
+
 ## 1. Global Response Standards & Error Codes
 
 All REST endpoints follow standard HTTP semantics:
