@@ -21,37 +21,19 @@ export default function NotificationBell({ className = 'text-gray-600 hover:text
   const [open, setOpen] = useState(false);
   const box = useRef(null);
 
-  const known = useRef(null); // ids already shown, so only new ones pop up
-
   const refresh = useCallback(async () => {
     try {
       const { data } = await api.get('/api/notifications/?limit=15');
-      const list = data.items || [];
-      if (__POLL_NOTIFICATIONS__) {
-        const fresh = known.current ? list.filter((n) => !n.is_read && !known.current.has(n.id)) : [];
-        known.current = new Set([...(known.current || []), ...list.map((n) => n.id)]);
-        fresh.slice(0, 3).reverse().forEach((n) => toast(n.message, 'info', n.title));
-        if (fresh.length) window.dispatchEvent(new CustomEvent('civix:notification', { detail: fresh[0] }));
-      }
-      setItems(list);
+      setItems(data.items || []);
       setUnread(data.unread || 0);
     } catch {
       // shown again on the next refresh
     }
-  }, [toast]);
+  }, []);
 
   // Live updates, with a slow refresh as a safety net when the connection is not possible
   useEffect(() => {
     refresh();
-    if (__POLL_NOTIFICATIONS__) {
-      const look = () => document.visibilityState === 'visible' && refresh();
-      const poll = setInterval(look, 12000);
-      document.addEventListener('visibilitychange', look);
-      return () => {
-        clearInterval(poll);
-        document.removeEventListener('visibilitychange', look);
-      };
-    }
     const timer = setInterval(refresh, 60000);
     let socket, retry, ping, closed = false, wait = 2000;
     const connect = () => {

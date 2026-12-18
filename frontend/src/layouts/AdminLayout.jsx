@@ -22,7 +22,7 @@ const PARTS = [
   ['garbage_detection', 'Computer vision', 'YOLOv8'],
   ['forecasting', 'Forecasting', 'XGBoost'],
   ['hotspot_detection', 'Hotspots', 'DBSCAN'],
-  ['route_optimization', 'Routing', 'Route solver'],
+  ['route_optimization', 'Routing', 'OR-Tools'],
 ];
 
 export default function AdminLayout() {

@@ -38,7 +38,7 @@ export default function LandingPage() {
     {
       step: '03',
       title: 'Field Worker Cleaning & Proof',
-      desc: 'Municipal workers receive optimized routes, clean the waste, and upload an after-cleaning verification photograph.',
+      desc: 'Municipal workers receive optimized routes via Google OR-Tools, clean the waste, and upload an after-cleaning verification photograph.',
       icon: Truck,
       badge: 'Worker Portal'
     },
@@ -73,7 +73,7 @@ export default function LandingPage() {
       icon: TrendingUp
     },
     {
-      title: 'Smart Route Optimization',
+      title: 'OR-Tools Route Optimization',
       desc: 'Computes optimal visiting sequences for sanitation vehicles to minimize travel distance and fuel expenditure.',
       icon: Truck
     },

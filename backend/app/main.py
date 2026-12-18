@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 # Add project root to sys.path so ai_engine, optimization, and chatbot packages are discoverable
@@ -16,9 +16,8 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 from app import config
-from app.database.connection import engine
+from app.database.connection import Base, SessionLocal, engine
 from app.middleware.logging import LoggingMiddleware
-from app.startup import DEADLINE_CHECK_SECONDS, check_deadlines_if_due, ensure_ready
 from app.websocket.manager import manager, websocket_router
 
 logging.basicConfig(level=logging.INFO)
@@ -33,32 +32,39 @@ def _warm_up_models():
     load_model()
 
 
+def _check_deadlines():
+    from app.services.sla_service import check_overdue
+    with SessionLocal() as db:
+        check_overdue(db)
+
+
 async def _background_jobs():
-    try:
-        await asyncio.to_thread(ensure_ready)
-    except Exception:
-        logger.exception("The database is not ready. The next request tries again.")
     try:
         await asyncio.to_thread(_warm_up_models)
     except Exception as e:
         logger.warning("AI warm-up failed: %s", e)
     while True:
-        await asyncio.to_thread(check_deadlines_if_due)
-        await asyncio.sleep(DEADLINE_CHECK_SECONDS)
+        try:
+            await asyncio.to_thread(_check_deadlines)
+        except Exception as e:
+            logger.warning("Deadline check failed: %s", e)
+        await asyncio.sleep(300)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    Base.metadata.create_all(bind=engine)
     if config.SECRET_KEY_IS_TEMPORARY:
         logger.warning("SECRET_KEY is not set. %s", "Everyone is signed out whenever the server restarts."
                        if config.IS_PRODUCTION else "Fine for local use; set it before going live.")
+    if config.SEED_DEMO_DATA:
+        from app.seed import seed_if_empty
+        await asyncio.to_thread(seed_if_empty)
     manager.loop = asyncio.get_running_loop()
-    # Vercel pauses the app between visits, so there the same work happens during requests
-    jobs = None if config.ON_VERCEL else asyncio.create_task(_background_jobs())
-    logger.info("CIVIX AI backend is running.")
+    jobs = asyncio.create_task(_background_jobs())
+    logger.info("CIVIX AI backend is ready.")
     yield
-    if jobs:
-        jobs.cancel()
+    jobs.cancel()
 
 
 app = FastAPI(
@@ -76,26 +82,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_middleware(LoggingMiddleware)
-
-
-def _needs_database(path: str) -> bool:
-    return path.startswith(("/api/", "/storage/")) and not path.startswith(("/api/demo/", "/api/ai/status"))
-
-
-@app.middleware("http")
-async def database_first(request, call_next):
-    if _needs_database(request.url.path):
-        if config.DATABASE_MISSING:
-            return JSONResponse({"detail": "No database is connected yet. In Vercel open Storage, create a Neon Postgres "
-                                           "database for this project, then redeploy."}, 503)
-        try:
-            await asyncio.to_thread(ensure_ready)
-        except Exception:
-            logger.exception("The database is not reachable")
-            return JSONResponse({"detail": "The database cannot be reached right now. Please try again in a minute."}, 503)
-        if config.ON_VERCEL:
-            await asyncio.to_thread(check_deadlines_if_due)
-    return await call_next(request)
 
 
 @app.middleware("http")
@@ -160,8 +146,8 @@ def get_runtime_ai_status():
                                   fine_tuned_classes=list(waste.names.values()) if waste else []),
         "cleanup_verification": part(vision_ok, method="Before/after YOLOv8 waste coverage comparison"),
         "forecasting": part(forecast is not None, model="XGBoost Regressor (15 lag & cyclical features)"),
-        "hotspot_detection": part(True, algorithm="Haversine DBSCAN (eps=300m, 45 days)"),
-        "route_optimization": part(True, solver="Google OR-Tools" if has("ortools") else "Iterated local search (2-opt, or-opt)"),
+        "hotspot_detection": part(has("sklearn"), algorithm="Haversine DBSCAN (eps=300m, 45 days)"),
+        "route_optimization": part(has("ortools"), solver="Google OR-Tools"),
     }
     working = sum(c["mode"] == "real" for c in components.values())
     mode = "real" if working == len(components) else "partial" if working else "unavailable"

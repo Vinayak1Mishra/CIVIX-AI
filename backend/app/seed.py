@@ -50,9 +50,7 @@ WEIGHTS = {"plastic": 30, "organic": 25, "paper": 14, "mixed": 15, "construction
 
 
 def seed_if_empty() -> bool:
-    from app.startup import lock_for_setup
     with SessionLocal() as db:
-        lock_for_setup(db)
         if db.query(User.id).first():
             return False
         try:

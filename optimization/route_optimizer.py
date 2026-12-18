@@ -1,13 +1,11 @@
 """
-Route optimization using Google OR-Tools. Where that large package is not installed (on Vercel), an
-iterated local search written here is used; the tests compare the two.
+Route optimization using Google OR-Tools, with a nearest-neighbor fallback.
 
 Distances are straight-line (haversine). The route is open: it starts at the worker's last known
 location (or at whichever stop is best when that is unknown) and ends at the last stop.
 """
 import logging
 import math
-import random
 from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -67,47 +65,6 @@ def _solve_ortools(start: Optional[Dict], stops: List[Dict], seconds: int) -> Op
     return ordered
 
 
-def _improve(order: List[int], d: List[List[int]]) -> List[int]:
-    """2-opt (reverse a stretch) and or-opt (move up to three stops) until nothing gets shorter."""
-    n, better = len(order), True
-    cost = lambda o: sum(d[a][b] for a, b in zip(o, o[1:]))
-    best = cost(order)
-    while better:
-        better = False
-        for i in range(1, n - 1):
-            for j in range(i + 1, n):
-                trial = order[:i] + order[i:j + 1][::-1] + order[j + 1:]
-                if (c := cost(trial)) < best:
-                    order, best, better = trial, c, True
-        for size in (1, 2, 3):
-            for i in range(1, n - size + 1):
-                part, rest = order[i:i + size], order[:i] + order[i + size:]
-                for k in range(1, len(rest) + 1):
-                    trial = rest[:k] + part + rest[k:]
-                    if (c := cost(trial)) < best:
-                        order, best, better = trial, c, True
-    return order
-
-
-def _solve_local_search(start: Optional[Dict], stops: List[Dict], rounds: int = 30) -> List[Dict]:
-    """Improves the nearest-neighbour route, then shakes it up and improves it again several times."""
-    matrix = build_distance_matrix(stops)
-    from_start = [int(haversine_km(start["lat"], start["lon"], s["lat"], s["lon"]) * 1000) if start else 0
-                  for s in stops]
-    full = [[0] + from_start] + [[0] + row for row in matrix]  # node 0 is the start, as in _solve_ortools
-    cost = lambda o: sum(full[a][b] for a, b in zip(o, o[1:]))
-    position = {id(s): i + 1 for i, s in enumerate(stops)}
-    best = _improve([0] + [position[id(s)] for s in _nearest_neighbor(start, stops)], full)
-    if len(stops) > 4:
-        rng = random.Random(1)
-        for _ in range(rounds):
-            a, b, c = sorted(rng.sample(range(1, len(stops) + 1), 3))
-            trial = _improve(best[:a] + best[b:c] + best[a:b] + best[c:], full)
-            if cost(trial) < cost(best):
-                best = trial
-    return [stops[i - 1] for i in best[1:]]
-
-
 def _nearest_neighbor(start: Optional[Dict], stops: List[Dict]) -> List[Dict]:
     left, ordered = list(stops), []
     current = start or left[0]
@@ -127,13 +84,11 @@ def optimize_route(worker_location: Optional[Dict], complaint_locations: List[Di
     method = "ortools"
     try:
         ordered = _solve_ortools(worker_location, complaint_locations, time_limit_seconds)
-    except ImportError:
-        ordered = None
     except Exception as e:
-        logger.warning("OR-Tools failed (%s), using local search", e)
+        logger.warning("OR-Tools unavailable (%s), using nearest-neighbor order", e)
         ordered = None
     if not ordered:
-        ordered, method = _solve_local_search(worker_location, complaint_locations), "local_search"
+        ordered, method = _nearest_neighbor(worker_location, complaint_locations), "nearest_neighbor"
 
     km = _path_km(worker_location, ordered)
     given_km = _path_km(worker_location, complaint_locations)

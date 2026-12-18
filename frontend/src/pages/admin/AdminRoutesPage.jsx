@@ -72,7 +72,7 @@ export default function AdminRoutesPage() {
           Intelligent Route Sequence Optimization
         </h2>
         <p className="text-sm text-gray-500 mt-0.5">
-          Finds the shortest order to visit several complaints and sends it to the worker.
+          Finds the shortest order to visit several complaints (Google OR-Tools) and sends it to the worker.
         </p>
       </div>
 

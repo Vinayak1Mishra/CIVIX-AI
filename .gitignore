@@ -42,6 +42,3 @@ tests/*_results.json
 .idea/
 .DS_Store
 Thumbs.db
-
-# Vercel
-.vercel

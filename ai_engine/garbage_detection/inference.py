@@ -18,13 +18,14 @@ ACADEMIC DISCLOSURE:
   - Genuine deep learning inference running on CPU.
   - Zero fabricated bounding boxes or confidence scores.
 """
+import io
 import logging
 import threading
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+import cv2
 import numpy as np
 
-from ai_engine.common.imaging import decode_bgr, laplacian_variance, to_gray
 from ai_engine.common.utils import calculate_bbox_coverage, box_iou
 from ai_engine.garbage_detection.config import (
     TRAINED_YOLO_PATH,
@@ -137,7 +138,15 @@ def load_models() -> Tuple[Optional[object], Optional[object], str]:
 
 def decode_image(image_bytes: bytes) -> np.ndarray:
     """Decode to BGR, honouring the phone's rotation flag. Raises ValueError for non-images."""
-    return decode_bgr(image_bytes)
+    img = cv2.imdecode(np.frombuffer(image_bytes, np.uint8), cv2.IMREAD_COLOR) if image_bytes else None
+    if img is None:
+        from PIL import Image, ImageOps
+        try:
+            pil = ImageOps.exif_transpose(Image.open(io.BytesIO(image_bytes))).convert("RGB")
+        except Exception as e:
+            raise ValueError("file is not a readable image") from e
+        img = cv2.cvtColor(np.array(pil), cv2.COLOR_RGB2BGR)
+    return img
 
 
 def _merge_waste_boxes(trained: List[dict], coco: List[dict]) -> List[dict]:
@@ -213,9 +222,9 @@ def _is_contained_in_non_waste(box: List[float], non_waste_boxes: List[List[floa
 def _analyze_image_entropy_and_edges(img_bgr: np.ndarray) -> Tuple[float, float]:
     """Calculate grayscale standard deviation and Laplacian edge variance for scene complexity check."""
     try:
-        gray = to_gray(img_bgr)
+        gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
         std_dev = float(np.std(gray))
-        edge_var = laplacian_variance(gray)
+        edge_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
         return std_dev, edge_var
     except Exception:
         return 0.0, 0.0

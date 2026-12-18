@@ -10,9 +10,6 @@ const proxy = {
 }
 
 export default defineConfig({
-  // On Vercel a notification may be created on another server than the one a WebSocket is connected to,
-  // so the site asks for news every few seconds instead
-  define: { __POLL_NOTIFICATIONS__: JSON.stringify(Boolean(process.env.VERCEL)) },
   plugins: [react()],
   server: { proxy },
   preview: { proxy },

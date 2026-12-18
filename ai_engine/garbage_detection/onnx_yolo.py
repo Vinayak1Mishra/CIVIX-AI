@@ -9,9 +9,8 @@ import json
 from pathlib import Path
 from typing import Dict, List, Tuple
 
+import cv2
 import numpy as np
-
-from ai_engine.common.imaging import non_max_suppression, resize_bilinear
 
 
 class OnnxYolo:
@@ -39,18 +38,19 @@ class OnnxYolo:
         ratio = min(size / h, size / w)
         nw, nh = max(1, round(w * ratio)), max(1, round(h * ratio))
         if (nw, nh) != (w, h):
-            img = resize_bilinear(img, nw, nh)
+            img = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_LINEAR)
         # Pad only up to the next multiple of 32: less work than a full square
         pad_w, pad_h = (-nw) % 32, (-nh) % 32
         left, top = pad_w // 2, pad_h // 2
-        img = np.pad(img, ((top, pad_h - top), (left, pad_w - left), (0, 0)), constant_values=114)
+        img = cv2.copyMakeBorder(img, top, pad_h - top, left, pad_w - left,
+                                 cv2.BORDER_CONSTANT, value=(114, 114, 114))
         return img, ratio, left, top
 
     def predict(self, img_bgr: np.ndarray, conf: float = 0.25, iou: float = 0.7) -> Tuple[List[dict], np.ndarray]:
         """Returns (detections, embedding). Boxes are in original image pixels."""
         h, w = img_bgr.shape[:2]
         boxed, ratio, left, top = self._letterbox(img_bgr)
-        x = boxed[:, :, ::-1].transpose(2, 0, 1)[None].astype(np.float32) / 255.0
+        x = cv2.cvtColor(boxed, cv2.COLOR_BGR2RGB).transpose(2, 0, 1)[None].astype(np.float32) / 255.0
         preds, emb = self.session.run(None, {"images": x})
         p = preds[0].T
         scores = p[:, 4:]
@@ -63,7 +63,11 @@ class OnnxYolo:
             xy = np.stack([p[:, 0] - p[:, 2] / 2, p[:, 1] - p[:, 3] / 2,
                            p[:, 0] + p[:, 2] / 2, p[:, 1] + p[:, 3] / 2], 1)
             xy = (xy - np.array([left, top, left, top])) / ratio
-            for i in non_max_suppression(xy, best, cls, iou)[:300]:
+            # Per-class suppression: shift every class far apart so classes never suppress each other
+            shift = cls[:, None] * 10000.0
+            rects = np.concatenate([xy[:, :2] + shift, xy[:, 2:] - xy[:, :2]], 1)
+            idx = cv2.dnn.NMSBoxes(rects.tolist(), best.tolist(), conf, iou)
+            for i in np.array(idx).ravel()[:300]:
                 x1, y1, x2, y2 = xy[i]
                 out.append({
                     "class_name": self.names[int(cls[i])].lower(),
