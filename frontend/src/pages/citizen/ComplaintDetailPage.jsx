@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import api, { errorText } from '../../services/api';
+import { shrinkPhoto } from '../../lib/shrinkPhoto';
 import { useUI } from '../../context/UIContext';
 import { useLoad } from '../../lib/useLoad';
 import { formatDateTime, points } from '../../lib/format';
@@ -50,7 +51,7 @@ function ReopenDialog({ id, onClose, onDone }) {
     try {
       const form = new FormData();
       form.append('reason', reason);
-      if (photo) form.append('image', photo);
+      if (photo) form.append('image', await shrinkPhoto(photo));
       await api.post(`/api/complaints/${id}/reopen`, form);
       onDone();
     } catch (err) {

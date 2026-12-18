@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api, { errorText } from '../../services/api';
 import { CATEGORIES } from '../../lib/options';
+import { shrinkPhoto } from '../../lib/shrinkPhoto';
 import EvidencePhoto from '../../components/EvidencePhoto';
 import LocationPicker from '../../components/LocationPicker';
 import {
@@ -52,24 +53,25 @@ export default function NewComplaintPage() {
   };
 
   const handleImageChange = async (e) => {
-    const file = e.target.files[0];
+    const chosen = e.target.files[0];
     e.target.value = ''; // lets the same photo be chosen again
-    if (!file) return;
+    if (!chosen) return;
     clearPhoto();
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(chosen.type)) {
       setError('Please choose a JPEG, PNG or WebP photo.');
       return;
     }
-    if (file.size > MAX_MB * 1024 * 1024) {
+    if (chosen.size > MAX_MB * 1024 * 1024) {
       setError(`This photo is larger than ${MAX_MB} MB. Please choose a smaller one.`);
       return;
     }
 
+    setError('');
+    const id = scanId.current;
+    const file = await shrinkPhoto(chosen);
+    if (id !== scanId.current) return;
     setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
-    setError('');
-
-    const id = scanId.current;
     setPrechecking(true);
     try {
       const formData = new FormData();

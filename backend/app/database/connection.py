@@ -7,7 +7,8 @@ connect_args = {}
 if DATABASE_URL.startswith("sqlite"):
     connect_args = {"check_same_thread": False, "timeout": 30}
 
-engine = create_engine(DATABASE_URL, pool_pre_ping=True, connect_args=connect_args)
+# Hosted databases close idle connections, so old ones are replaced
+engine = create_engine(DATABASE_URL, pool_pre_ping=True, pool_recycle=280, connect_args=connect_args)
 
 # Enable WAL mode and foreign keys for SQLite
 if DATABASE_URL.startswith("sqlite"):

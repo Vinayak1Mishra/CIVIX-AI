@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Dict, List
 import numpy as np
 
+from ai_engine.hotspot_detection.dbscan import dbscan_haversine
+
 
 def detect_hotspots(
     complaints: List[Dict],
@@ -20,11 +22,6 @@ def detect_hotspots(
        'severity': str, 'waste_category': str, 'area_name': str }]
     """
     if len(complaints) < min_samples:
-        return []
-
-    try:
-        from sklearn.cluster import DBSCAN
-    except ImportError:
         return []
 
     # Filter to time window
@@ -48,8 +45,7 @@ def detect_hotspots(
     # Earth radius in meters
     eps_rad = eps_meters / 6371000.0
 
-    db = DBSCAN(eps=eps_rad, min_samples=min_samples, metric="haversine", algorithm="ball_tree")
-    labels = db.fit_predict(coords_rad)
+    labels = dbscan_haversine(coords_rad, eps_rad, min_samples)
 
     hotspots = []
     unique_labels = set(labels) - {-1}  # Exclude noise (-1)

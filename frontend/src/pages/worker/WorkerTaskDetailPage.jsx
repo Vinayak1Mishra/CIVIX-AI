@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import api, { errorText } from '../../services/api';
+import { shrinkPhoto } from '../../lib/shrinkPhoto';
 import { useUI } from '../../context/UIContext';
 import { useLoad } from '../../lib/useLoad';
 import { points } from '../../lib/format';
@@ -59,7 +60,7 @@ export default function WorkerTaskDetailPage() {
     }
   };
 
-  const choose = (e) => {
+  const choose = async (e) => {
     const chosen = e.target.files[0];
     e.target.value = '';
     if (!chosen) return;
@@ -67,8 +68,9 @@ export default function WorkerTaskDetailPage() {
       setError('This photo is larger than 10 MB. Please choose a smaller one.');
       return;
     }
-    setFile(chosen);
-    setPreview(URL.createObjectURL(chosen));
+    const photo = await shrinkPhoto(chosen);
+    setFile(photo);
+    setPreview(URL.createObjectURL(photo));
     setError('');
   };
 

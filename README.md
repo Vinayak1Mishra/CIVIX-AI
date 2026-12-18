@@ -40,7 +40,7 @@ CIVIX AI is a full-stack smart city municipal waste management platform that ena
 - The planned route, opened in Google Maps with one tap
 - Instant AI feedback on the cleaning photo
 
-**Everyone:** live notifications over WebSockets, and a layout that works on phones.
+**Everyone:** live notifications, and a layout that works on phones.
 
 ---
 
@@ -111,8 +111,8 @@ The server refuses any other jump, for example resolving a complaint that nobody
 | YOLOv8n backbone features | Matching duplicate photos |
 | XGBoost | 7-day complaint forecast |
 | ONNX Runtime | Runs all of the above without PyTorch |
-| scikit-learn DBSCAN | Hotspot clustering |
-| Google OR-Tools | Route optimization |
+| DBSCAN (own implementation, tested against scikit-learn) | Hotspot clustering |
+| Google OR-Tools, or our own local search on Vercel | Route optimization |
 
 ---
 
@@ -131,6 +131,7 @@ CIVIX-AI/
 │   └── sample_evidence/    # Before/after photos for trying the app
 ├── scripts/                # Seeding, training, ONNX export
 ├── tests/backend/          # Automated tests
+├── api/, vercel.json, pyproject.toml  # Vercel deployment
 ├── Dockerfile, render.yaml # One-service deployment
 └── docker-compose.yml      # Local Postgres setup
 ```
@@ -184,18 +185,28 @@ Open **http://localhost:5173**. No `.env` file is needed for local use.
 
 ---
 
-## Deploy (Render, free plan)
+## Deploy on Vercel (recommended)
 
-The `Dockerfile` builds the website, API, live notifications and AI as **one service**.
+The website, API and AI run as one Vercel project. It does not go to sleep for minutes like free servers do.
 
 1. Push this project to GitHub.
-2. On [render.com](https://render.com) choose **New > Blueprint** and select the repository. `render.yaml` fills in the settings.
-3. `DATABASE_URL`: leave empty for a demo that resets itself, or paste a Postgres address (for example from neon.tech) to keep data. With Postgres, photos are stored in the database too, so nothing is lost on restart.
-4. Press **Apply** and open the address Render gives you.
+2. On [vercel.com/new](https://vercel.com/new) import the repository. Root Directory `./`, change nothing else, press **Deploy**.
+3. In the project open **Storage**, create a **Neon** (Postgres) database in the region **Washington, D.C. (iad1)**, and connect it to this project.
+4. Open **Deployments**, and choose **Redeploy** on the newest one.
 
-On the free plan the app sleeps after 15 minutes without visitors. The next visit has to wait while it starts, and photo checks are slower than on a laptop.
+The first sign-in takes a little longer because the sample data is created then. Complaints and photos are kept in the database.
 
-Vercel is not suitable for the backend: the AI packages are larger than its function limit and it cannot hold WebSocket connections.
+How it fits: Vercel allows about 225 MB without extra installation steps, so the AI weights are stored as 16-bit numbers (`scripts/shrink_onnx.py`), image handling uses NumPy and Pillow instead of OpenCV, and `pyproject.toml` leaves out OR-Tools. `route_optimizer.py` then uses its own local search, which the tests compare with OR-Tools. The site asks for new notifications every 12 seconds there instead of using a WebSocket.
+
+## Deploy on Render
+
+The `Dockerfile` builds everything as **one service** too.
+
+1. On [render.com](https://render.com) choose **New > Blueprint** and select the repository. `render.yaml` fills in the settings.
+2. `DATABASE_URL`: leave empty for a demo that resets itself, or paste a Postgres address to keep data.
+3. Press **Apply** and open the address Render gives you.
+
+On the free plan the app sleeps after 15 minutes without visitors, and photo checks are slow.
 
 ### Docker Compose (local, with Postgres)
 
@@ -212,6 +223,7 @@ pip install -r backend/requirements-ml.txt
 python scripts/generate_synthetic_data.py   # new simulated history
 python scripts/train_models.py              # train the XGBoost forecast
 python scripts/export_onnx.py               # convert the models for the app
+python scripts/shrink_onnx.py               # halve their size
 ```
 
 ---
@@ -223,7 +235,7 @@ pip install -r backend/requirements-dev.txt
 python -m pytest
 ```
 
-43 automated tests cover the whole workflow with real photos. They use a temporary database.
+47 automated tests cover the whole workflow with real photos. They use a temporary database.
 
 ---
 
@@ -254,8 +266,8 @@ All are optional for local use. See [.env.example](.env.example).
 
 | Variable | Description |
 |---|---|
-| `DATABASE_URL` | Empty = local SQLite file; or a Postgres address |
-| `SECRET_KEY` | Signs login tokens. **Set this before going live** |
+| `DATABASE_URL` | Empty = local SQLite file; or a Postgres address. Vercel fills it in when you connect a database |
+| `SECRET_KEY` | Signs login tokens. With Postgres a key is made from the database address if this is empty |
 | `STAFF_ACCESS_CODE` | Lets workers and admins register with a code. Empty = only admins create staff |
 | `SEED_DEMO_DATA` | `true` fills an empty database with sample data and demo logins |
 | `ENVIRONMENT` | `production` turns on stricter defaults |
