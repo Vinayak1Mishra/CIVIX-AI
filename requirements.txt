@@ -1,0 +1,17 @@
+# Python packages for the Vercel deployment (the API, the AI models and the route planner).
+# Same versions as backend/requirements.txt, without the local-server extras (uvicorn, uvloop, watchfiles)
+# that Vercel does not use, which keeps the function smaller. Render and Docker still use backend/requirements.txt.
+fastapi==0.115.14
+sqlalchemy==2.0.41
+psycopg2-binary==2.9.10
+pydantic[email]==2.11.7
+python-dotenv==1.1.1
+python-jose==3.5.0
+bcrypt==4.3.0
+python-multipart==0.0.20
+pillow==11.3.0
+numpy==2.2.6
+opencv-python-headless==4.12.0.88
+onnxruntime==1.22.1
+scikit-learn==1.7.0
+ortools==9.14.6206

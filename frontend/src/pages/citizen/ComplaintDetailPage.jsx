@@ -5,7 +5,7 @@ import { useUI } from '../../context/UIContext';
 import { useLoad } from '../../lib/useLoad';
 import { formatDateTime, points } from '../../lib/format';
 import { pinColor } from '../../lib/options';
-import { latestPhoto } from '../../lib/photos';
+import { latestPhoto, prepareUpload } from '../../lib/photos';
 import { StatusBadge, SeverityBadge } from '../../components/ComplaintStatusBadge';
 import ComplaintMap from '../../components/ComplaintMap';
 import Deadline from '../../components/Deadline';
@@ -71,7 +71,7 @@ function ReopenDialog({ id, onClose, onDone }) {
         </label>
         <label className="block text-xs font-semibold text-gray-700">
           New photo (optional, helps the team)
-          <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setPhoto(e.target.files[0] || null)}
+          <input type="file" accept="image/jpeg,image/png,image/webp" onChange={async (e) => setPhoto(await prepareUpload(e.target.files[0] || null))}
             className="mt-1 block w-full text-sm font-normal text-gray-700 file:mr-3 file:px-3 file:py-2 file:rounded-lg file:border-0 file:bg-emerald-50 file:text-emerald-800 file:font-bold" />
         </label>
         <div className="flex justify-end gap-2">

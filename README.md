@@ -44,6 +44,17 @@ CIVIX AI is a full-stack smart city municipal waste management platform that ena
 
 ---
 
+## Live Demo and Mock Test
+
+Open `/demo` (no login needed):
+
+- **Guided demo:** one complaint from report to resolved, in five steps. The visitor plays the citizen, admin and worker, and can send an uncleaned photo to see the AI catch it.
+- **Mock test:** 15 checks of the main features, run live on the server with mock data.
+
+Both use the same AI engine and rules as the real portals. They work in a temporary database, so real complaints are never touched.
+
+---
+
 ## Complaint Lifecycle
 
 ```text
@@ -184,7 +195,9 @@ The `Dockerfile` builds the website, API, live notifications and AI as **one ser
 
 On the free plan the app sleeps after 15 minutes without visitors. The next visit has to wait while it starts, and photo checks are slower than on a laptop.
 
-Vercel is not suitable for the backend: the AI packages are larger than its function limit and it cannot hold WebSocket connections.
+### Vercel
+
+The project also deploys on Vercel as one project (website + API + AI). Follow **[VERCEL_DEPLOY.md](VERCEL_DEPLOY.md)**. The Render and Docker set-ups above are unchanged.
 
 ### Docker Compose (local, with Postgres)
 
@@ -212,7 +225,7 @@ pip install -r backend/requirements-dev.txt
 python -m pytest
 ```
 
-39 automated tests cover the whole workflow with real photos. They use a temporary database.
+43 automated tests cover the whole workflow with real photos. They use a temporary database.
 
 ---
 

@@ -1,13 +1,19 @@
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import declarative_base, sessionmaker
 
-from app.config import DATABASE_URL
+from app.config import DATABASE_URL, IS_VERCEL
 
 connect_args = {}
 if DATABASE_URL.startswith("sqlite"):
     connect_args = {"check_same_thread": False, "timeout": 30}
 
-engine = create_engine(DATABASE_URL, pool_pre_ping=True, connect_args=connect_args)
+pool_options = {}
+if IS_VERCEL and not DATABASE_URL.startswith("sqlite"):
+    # Many short-lived instances share one database: keep each instance's pool small, and drop idle
+    # connections before the database provider closes them
+    pool_options = {"pool_size": 3, "max_overflow": 2, "pool_recycle": 240, "pool_timeout": 30}
+
+engine = create_engine(DATABASE_URL, pool_pre_ping=True, connect_args=connect_args, **pool_options)
 
 # Enable WAL mode and foreign keys for SQLite
 if DATABASE_URL.startswith("sqlite"):

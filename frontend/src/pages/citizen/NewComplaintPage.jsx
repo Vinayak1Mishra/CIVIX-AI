@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api, { errorText } from '../../services/api';
 import { CATEGORIES } from '../../lib/options';
+import { prepareUpload } from '../../lib/photos';
 import EvidencePhoto from '../../components/EvidencePhoto';
 import LocationPicker from '../../components/LocationPicker';
 import {
@@ -65,15 +66,18 @@ export default function NewComplaintPage() {
       return;
     }
 
-    setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
     setError('');
 
     const id = scanId.current;
     setPrechecking(true);
+    // A very large photo is shrunk first so it fits the hosting size limit for one upload
+    const upload = await prepareUpload(file);
+    if (id !== scanId.current) return;
+    setImageFile(upload);
     try {
       const formData = new FormData();
-      formData.append('image', file);
+      formData.append('image', upload);
       const res = await api.post('/api/ai/analyze-image', formData);
       if (id === scanId.current) setAiPreviewResult(res.data);
     } catch (err) {

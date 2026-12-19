@@ -21,20 +21,36 @@ export default function NotificationBell({ className = 'text-gray-600 hover:text
   const [open, setOpen] = useState(false);
   const box = useRef(null);
 
+  const known = useRef(null); // ids already seen; used when notifications arrive by refreshing (no live connection)
+  const polling = import.meta.env.VITE_DISABLE_WS === 'true';
+
   const refresh = useCallback(async () => {
     try {
       const { data } = await api.get('/api/notifications/?limit=15');
-      setItems(data.items || []);
+      const list = data.items || [];
+      setItems(list);
       setUnread(data.unread || 0);
+      if (polling) {
+        // Same effect as a live push: a message, and the open page reloads its data
+        if (known.current) {
+          list.filter((n) => !n.is_read && !known.current.has(n.id)).reverse().forEach((n) => {
+            toast(n.message, 'info', n.title);
+            window.dispatchEvent(new CustomEvent('civix:notification', { detail: n }));
+          });
+        }
+        known.current = new Set(list.map((n) => n.id));
+      }
     } catch {
       // shown again on the next refresh
     }
-  }, []);
+  }, [polling, toast]);
 
   // Live updates, with a slow refresh as a safety net when the connection is not possible
   useEffect(() => {
     refresh();
-    const timer = setInterval(refresh, 60000);
+    // On Vercel (VITE_DISABLE_WS=true) there is no always-on server for a live connection,
+    // so the list is refreshed every 15 seconds instead
+    const timer = setInterval(refresh, polling ? 15000 : 60000);
     let socket, retry, ping, closed = false, wait = 2000;
     const connect = () => {
       const token = localStorage.getItem(TOKEN_KEY);
@@ -63,7 +79,7 @@ export default function NotificationBell({ className = 'text-gray-600 hover:text
       };
     };
     // Waiting a moment avoids opening a connection that is dropped at once
-    const start = setTimeout(connect, 50);
+    const start = polling ? null : setTimeout(connect, 50);
     return () => {
       closed = true;
       clearInterval(timer);
@@ -72,7 +88,7 @@ export default function NotificationBell({ className = 'text-gray-600 hover:text
       clearTimeout(start);
       socket?.close();
     };
-  }, [refresh, toast]);
+  }, [refresh, toast, polling]);
 
   useEffect(() => {
     if (!open) return undefined;

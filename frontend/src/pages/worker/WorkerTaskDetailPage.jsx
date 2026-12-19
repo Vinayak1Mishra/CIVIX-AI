@@ -4,7 +4,7 @@ import api, { errorText } from '../../services/api';
 import { useUI } from '../../context/UIContext';
 import { useLoad } from '../../lib/useLoad';
 import { points } from '../../lib/format';
-import { latestPhoto } from '../../lib/photos';
+import { latestPhoto, prepareUpload } from '../../lib/photos';
 import { StatusBadge, SeverityBadge } from '../../components/ComplaintStatusBadge';
 import Deadline from '../../components/Deadline';
 import EvidencePhoto from '../../components/EvidencePhoto';
@@ -59,7 +59,7 @@ export default function WorkerTaskDetailPage() {
     }
   };
 
-  const choose = (e) => {
+  const choose = async (e) => {
     const chosen = e.target.files[0];
     e.target.value = '';
     if (!chosen) return;
@@ -67,9 +67,9 @@ export default function WorkerTaskDetailPage() {
       setError('This photo is larger than 10 MB. Please choose a smaller one.');
       return;
     }
-    setFile(chosen);
     setPreview(URL.createObjectURL(chosen));
     setError('');
+    setFile(await prepareUpload(chosen)); // shrunk first if it is too big for one upload
   };
 
   const submit = async (e) => {

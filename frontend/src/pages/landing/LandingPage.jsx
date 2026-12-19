@@ -10,6 +10,7 @@ import {
   Shield,
   Truck,
   ArrowRight,
+  PlayCircle,
   Eye,
   Bot
 } from 'lucide-react';
@@ -99,6 +100,7 @@ export default function LandingPage() {
           </div>
 
           <div className="flex items-center gap-3">
+            <Link to="/demo" className="hidden sm:block px-3 sm:px-4 py-2 text-sm font-bold text-slate-700 hover:text-emerald-700 hover:bg-emerald-50 rounded-xl transition-colors">Live Demo</Link>
             {portal ? (
               <Link to={portal} className="px-4 sm:px-5 py-2.5 text-sm font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl shadow-md transition-colors flex items-center gap-1.5 whitespace-nowrap">
                 <span>Open my portal</span>
@@ -150,6 +152,12 @@ export default function LandingPage() {
               className="w-full sm:w-auto px-8 py-4 bg-slate-900 hover:bg-slate-800 text-white font-extrabold rounded-2xl shadow-lg transition-all flex items-center justify-center gap-2 text-base"
             >
               <span>{portal ? 'Go to my dashboard' : 'Municipal Login (Admin / Worker)'}</span>
+            </Link>
+          </div>
+
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
+            <Link to="/demo" className="inline-flex items-center gap-2 text-base font-bold text-emerald-800 hover:text-emerald-950 hover:underline">
+              <PlayCircle className="h-5 w-5" /> Watch how it works (no login)
             </Link>
           </div>
 
@@ -249,6 +257,7 @@ export default function LandingPage() {
           </p>
 
           <div className="flex gap-4 text-xs font-semibold">
+            <Link to="/demo" className="hover:text-emerald-400 transition-colors">Live Demo</Link>
             <Link to="/login" className="hover:text-emerald-400 transition-colors">Portal Login</Link>
             <Link to="/register" className="hover:text-emerald-400 transition-colors">Register</Link>
           </div>
